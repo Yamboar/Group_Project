@@ -1,0 +1,17 @@
+# Local / environment configuration (contains credentials)
+config/config.local.php
+
+# User uploads
+uploads/products/*
+uploads/services/*
+uploads/gallery/*
+uploads/logo/*
+!uploads/products/.gitkeep
+!uploads/services/.gitkeep
+!uploads/gallery/.gitkeep
+!uploads/logo/.gitkeep
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.log

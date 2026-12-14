@@ -1,0 +1,25 @@
+<?php
+/**
+ * Lawsubel Enterprise — local / per-environment configuration.
+ *
+ * Copy this file to config/config.local.php and fill in the real values.
+ * Never commit or upload config.local.php to version control or a public repository.
+ */
+
+// Database
+define('DB_HOST', 'localhost');
+define('DB_PORT', '3306');
+define('DB_NAME', 'lawsubel_db');
+define('DB_USER', 'lawsubel_user');
+define('DB_PASS', 'replace-with-a-strong-password');
+
+// Public base URL — no trailing slash.
+// Production (domain root): 'https://lawsubel.com'
+// Local XAMPP subfolder:    'http://localhost/lawsubel'
+define('APP_BASE_URL', 'https://your-domain.com');
+
+// 'production' hides errors; use 'development' only on a local machine.
+define('APP_ENV', 'production');
+
+// Enable only when the site is behind a trusted reverse proxy / load balancer.
+// define('TRUST_PROXY', true);

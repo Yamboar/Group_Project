@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">
+  <rect width="400" height="300" fill="#f3f4f6"/>
+  <rect x="150" y="80" width="100" height="80" fill="#e5e7eb" rx="4"/>
+  <circle cx="200" cy="120" r="30" fill="#d1d5db"/>
+  <text x="200" y="200" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" fill="#9ca3af">Product Image</text>
+  <text x="200" y="220" text-anchor="middle" font-family="Arial,sans-serif" font-size="11" fill="#d1d5db">Coming Soon</text>
+</svg>

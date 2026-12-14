@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="96" viewBox="0 0 360 96" role="img" aria-labelledby="lawsubelLogoTitle">
+  <title id="lawsubelLogoTitle">Lawsubel Enterprise — Boreholes &amp; Provisions</title>
+  <defs>
+    <linearGradient id="lawsubelMark" x1="8" y1="8" x2="88" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#145f30"/>
+      <stop offset="0.62" stop-color="#1a7c3e"/>
+      <stop offset="1" stop-color="#23934b"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Emblem: water drop + growing leaves (boreholes and provisions) -->
+  <rect x="8" y="8" width="80" height="80" rx="22" fill="url(#lawsubelMark)"/>
+  <circle cx="48" cy="48" r="29" fill="none" stroke="#8fe3ad" stroke-width="1.5" opacity="0.38"/>
+  <path d="M48 22c0 0-15.5 17.2-15.5 27.4a15.5 15.5 0 0 0 31 0C63.5 39.2 48 22 48 22Z" fill="#ffffff"/>
+  <path d="M48 60c8.2-1.6 12.8-6.9 12.8-14.6C52.6 45.4 48 50.2 48 60Z" fill="#1a7c3e"/>
+  <path d="M48 60c0-7-4.1-11.7-11.7-12.9C36.3 55.4 40.4 60 48 60Z" fill="#2ecc71"/>
+  <path d="M48 60V46.5" fill="none" stroke="#145f30" stroke-width="1.7" stroke-linecap="round"/>
+
+  <!-- Wordmark -->
+  <text x="106" y="47" font-family="Poppins, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="31" font-weight="700" letter-spacing="1.4" fill="#145f30">LAWSUBEL</text>
+  <text x="108" y="64" font-family="Poppins, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" letter-spacing="5.6" fill="#1a7c3e">ENTERPRISE</text>
+  <line x1="108" y1="72" x2="338" y2="72" stroke="#d5eadc" stroke-width="1"/>
+  <text x="108" y="85" font-family="Poppins, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.2" font-weight="500" letter-spacing="1.55" fill="#6b7280">BOREHOLES &#183; PROVISIONS</text>
+</svg>
