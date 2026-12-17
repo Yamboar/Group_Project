@@ -54,7 +54,7 @@ def resolve_direction(
         direction = fallback
         meta = {
             "intent": direction,
-            "value_type": "none",
+            "value_type": None,
             "other_description": None,
             "recommended": recommend_direction(None),
             "confirmed": False,
@@ -75,7 +75,7 @@ def resolve_direction(
             f"'{intent}' was solved as {locked_to}."
         )
 
-    value_type = (str(objective.get("value_type") or "none")).strip().lower()
+    value_type = (str(objective.get("value_type") or "")).strip().lower() or None
     meta = {
         "intent": intent,
         "value_type": value_type,

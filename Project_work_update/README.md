@@ -28,6 +28,37 @@ A final-year project that solves **Transportation** and **Assignment** optimizat
 - Three explanation levels: concise, detailed, technical
 - Every claim traceable to an actual calculation (no LLM as source of truth)
 
+### Hybrid AI explanations (optional)
+The rule-based engine and an LLM-backed engine can run **side by side**:
+- **Verified (rule-based)** — deterministic, always available, fully traceable.
+- **AI (LLM)** — verbalizes the same verified trace in richer language and supports
+  an interactive Q&A session (4th tab on the Transportation and Assignment pages).
+- The LLM **never computes or invents results**; it only explains the solver trace.
+  A numeric grounding check flags values not found in the trace, and the summary
+  must state the solver's final cost.
+- If no LLM is configured (or the provider is rate-limited), the AI column
+  **falls back** to the rule-based engine and says why.
+
+Configure it in `.env` (optional). Any OpenAI-compatible provider works.
+Example with Groq:
+```
+LLM_PROVIDER=openai
+LLM_API_KEY=your_groq_key
+LLM_BASE_URL=https://api.groq.com/openai/v1
+LLM_MODEL=openai/gpt-oss-20b
+LLM_REASONING_EFFORT=low      # optional, for reasoning models
+LLM_MAX_TRACE_CHARS=5000      # keep prompt tokens low on free tiers
+```
+OpenAI example: `LLM_BASE_URL=https://api.openai.com/v1`, `LLM_MODEL=gpt-4o-mini`.
+Local Ollama: `LLM_PROVIDER=ollama`, `LLM_MODEL=llama3.1`,
+`LLM_BASE_URL=http://localhost:11434` (no key needed).
+To generate a grounded training dataset from verified solver traces:
+```
+python scripts/build_xai_dataset.py
+```
+Outputs are written to `data/` (`xai_raw_traces.jsonl`, `xai_explain_train.jsonl`,
+`xai_explain_val.jsonl`, `xai_explain_test.jsonl`, `dataset_summary.json`).
+
 ### Architecture
 ```
 Presentation Layer (React + Vite)
@@ -151,6 +182,10 @@ The test suite runs independently of the user interface and verifies every algor
 | `POST` | `/api/transportation/explain` | Solve + return full XAI explanations |
 | `POST` | `/api/assignment/solve` | Solve an assignment problem (JSON body with cost matrix) |
 | `POST` | `/api/assignment/explain` | Solve + return full XAI explanations |
+| `POST` | `/api/llm/transportation/explain` | Solve + LLM-backed explanation (hybrid, optional) |
+| `POST` | `/api/llm/assignment/explain` | Solve + LLM-backed explanation (hybrid, optional) |
+| `POST` | `/api/llm/chat` | Interactive Q&A grounded on a solved trace |
+| `GET` | `/api/llm/status` | LLM configuration status |
 | `GET` | `/api/history/transportation` | List saved transportation problems |
 | `GET` | `/api/history/assignment` | List saved assignment problems |
 | `DELETE` | `/api/history/transportation/{id}` | Delete a saved transportation problem |

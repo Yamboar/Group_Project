@@ -195,8 +195,8 @@ export function ObjectiveTrail({ objective }) {
 
   const rawVt = objective.value_type
   const vt = rawVt === 'other'
-    ? (objective.other_description || 'value')
-    : (rawVt || '')
+    ? (objective.other_description || '')
+    : (rawVt && rawVt !== 'none' ? rawVt : '')
   const direction = objective.resolved_direction || objective.intent
   const dirLabel = direction === 'maximise' ? 'maximise (increase)' : 'minimise (reduce)'
   const overridden = objective.overridden

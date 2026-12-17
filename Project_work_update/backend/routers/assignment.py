@@ -7,6 +7,7 @@ from backend.serializers import serialize_assignment_solution, serialize_solutio
 from engine.assignment.solver import AssignmentSolver
 from engine.assignment.models import AssignmentProblemType
 from xai.explanation_engine import ExplanationEngine
+from xai.humanize import mapper_from_result, humanize_structure
 from backend.objective import resolve_direction, objective_event
 from database.repository import Repository
 
@@ -127,7 +128,8 @@ def solve_assignment(request: AssignmentSolveRequest) -> dict:
     except Exception as e:  # noqa: BLE001 - persistence must not break solving
         result["warnings"].append(f"Could not save solution to database: {e}")
 
-    return serialize_assignment_solution(result)
+    payload = serialize_assignment_solution(result)
+    return humanize_structure(payload, mapper_from_result(result))
 
 
 @router.post("/explain", response_model=ExplanationResponse)
@@ -159,4 +161,10 @@ def explain_assignment(request: AssignmentSolveRequest) -> dict:
         result["warnings"].append(warning)
 
     explanation = explanation_engine.generate_assignment_explanation(result)
-    return serialize_solution_explanation(explanation)
+    payload = serialize_solution_explanation(explanation)
+    if not payload.get('business_report'):
+        try:
+            payload['business_report'] = explanation_engine._assignment_business_report(result)
+        except Exception:
+            payload['business_report'] = None
+    return humanize_structure(payload, mapper_from_result(result))

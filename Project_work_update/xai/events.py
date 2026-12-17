@@ -58,3 +58,11 @@ class SolutionExplanation:
     summary: str = ""
     key_decisions: List[str] = field(default_factory=list)
     optimality_reason: str = ""
+    # Which explanation engine produced this result: "rule_based" or "llm".
+    engine: str = "rule_based"
+    # Why the LLM fell back (rate limit, bad response, ...), when applicable.
+    engine_note: str = ""
+    # Optional grounding audit for LLM output (numeric factuality check).
+    grounding: Optional[Dict[str, Any]] = None
+    # Deterministic, business-oriented report built from the actual solver trace.
+    business_report: Optional[Dict[str, Any]] = None

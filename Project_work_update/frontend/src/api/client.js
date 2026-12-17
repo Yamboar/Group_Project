@@ -27,6 +27,26 @@ export async function explainAssignment(payload) {
   return data
 }
 
+export async function explainTransportationLLM(payload) {
+  const { data } = await api.post('/llm/transportation/explain', payload)
+  return data
+}
+
+export async function explainAssignmentLLM(payload) {
+  const { data } = await api.post('/llm/assignment/explain', payload)
+  return data
+}
+
+export async function chatWithExplainer(payload) {
+  const { data } = await api.post('/llm/chat', payload)
+  return data
+}
+
+export async function getLLMStatus() {
+  const { data } = await api.get('/llm/status')
+  return data
+}
+
 export async function getTransportationHistory() {
   const { data } = await api.get('/history/transportation')
   return data

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import EditableMatrix from '../components/EditableMatrix.jsx'
 import DataTable from '../components/DataTable.jsx'
 import ObjectiveSelector, { ObjectiveTrail } from '../components/ObjectiveSelector.jsx'
+import AITab from '../components/AITab.jsx'
 import { solveAssignment, explainAssignment } from '../api/client.js'
 import { fmtUnit, withUnit, unitFor } from '../utils/units.js'
 
@@ -31,6 +32,8 @@ function Assignment() {
 
   const [result,      setResult]      = useState(null)
   const [explanation, setExplanation] = useState(null)
+  const [aiExplanation, setAiExplanation] = useState(null)
+  const [lastPayload, setLastPayload] = useState(null)
   const [loading,     setLoading]     = useState(false)
   const [error,       setError]       = useState('')
 
@@ -113,6 +116,7 @@ function Assignment() {
     setError('')
     setResult(null)
     setExplanation(null)
+    setAiExplanation(null)
 
     if (invalidCells.length > 0) {
       setError(
@@ -149,6 +153,7 @@ function Assignment() {
     try {
       const data = await solveAssignment(payload)
       setResult(data)
+      setLastPayload(payload)
       try {
         const expl = await explainAssignment(payload)
         setExplanation(expl)
@@ -198,6 +203,7 @@ function Assignment() {
           { id: 'input',    label: '1 · Input',   icon: '📝' },
           { id: 'solution', label: '2 · Solution', icon: '✅' },
           { id: 'details',  label: '3 · Steps',    icon: '🔍' },
+          { id: 'ai',       label: '4 ? Explanations', icon: '🤖' },
         ].map((t) => (
           <button
             key={t.id}
@@ -360,11 +366,30 @@ function Assignment() {
           )}
         </div>
       )}
+      {/* ─── AI EXPLANATION ────────────────────────── */}
+      {tab === 'ai' && (
+        <div className="tab-content">
+          {!result ? (
+            <div className="alert alert-info">
+              <span className="alert-icon">ℹ️</span>
+              Solve an assignment first to see the business explanation and recommendations.
+            </div>
+          ) : (
+            <AITab
+              problemType="Assignment"
+              payload={lastPayload}
+              result={result}
+              verifiedExplanation={explanation}
+              aiExplanation={aiExplanation}
+              onAiExplanation={setAiExplanation}
+              onOpenSteps={() => setTab('steps')}
+            />
+          )}
+        </div>
+      )}
     </div>
   )
 }
-
-/* ───────── Solution view ────────────────────────── */
 function SolutionView({ result, explanation }) {
   if (!result) return null
 
@@ -384,9 +409,10 @@ function SolutionView({ result, explanation }) {
   const obj = result.objective_selection
   const isMax = (obj?.resolved_direction || obj?.intent) === 'maximise'
   const fallback = isMax ? 'profit' : 'cost'
-  const valueLabel = obj?.value_type === 'other'
+  const rawVt = obj?.value_type
+  const valueLabel = rawVt === 'other'
     ? (obj?.other_description || fallback)
-    : (obj?.value_type || fallback)
+    : (rawVt && rawVt !== 'none' ? rawVt : fallback)
   const unit = unitFor(result.objective_selection)
   const restrictedCells = result.problem?.restricted_cells || []
 
@@ -584,9 +610,10 @@ function PlainEnglishInterpretation({ result }) {
   const direction = obj?.resolved_direction || obj?.intent || 'minimise'
   const isMax = direction === 'maximise'
   const fallback = isMax ? 'profit' : 'cost'
-  const vt = obj?.value_type === 'other'
+  const rawVt = obj?.value_type
+  const vt = rawVt === 'other'
     ? (obj?.other_description || fallback)
-    : (obj?.value_type || fallback)
+    : (rawVt && rawVt !== 'none' ? rawVt : fallback)
   const verb = isMax ? 'maximise' : 'minimise'
   const unit = unitFor(result.objective_selection)
 
@@ -649,8 +676,39 @@ function DetailsView({ result }) {
     initial_matrix:   'var(--gray-500)',
   }
 
+  const probType = prob?.problem_type || 'Assignment'
+  const isMin = /min/i.test(String(probType))
+  const total = hungarian.total_cost ?? hungarian.original_total_cost
+  const assignments = (hungarian.assignments || []).filter(a => {
+    const rn = (a.row_name ?? balRows[a.row] ?? '').toLowerCase()
+    const cn = (a.col_name ?? balCols[a.col] ?? '').toLowerCase()
+    return !rn.includes('dummy') && !cn.includes('dummy')
+  })
+
   return (
     <div>
+      <div className="section-divider">Examination-style question</div>
+      <div className="card" style={{ marginBottom: '1rem' }}>
+        <div className="card-title">Question</div>
+        <p style={{ marginTop: 0, lineHeight: 1.8 }}>
+          The table below shows the {isMin ? 'cost' : 'profit/value'} of assigning each worker/resource to each task.
+          Using the <strong>Hungarian Method</strong>, determine the best one-to-one assignment that {isMin ? 'minimizes the total cost' : 'maximizes the total value'}.
+        </p>
+        <div className="table-wrap">
+          <DataTable columns={matrixCols} rows={(prob?.cost_matrix || []).map((row, r) => [origRows[r] ?? `Worker ${r+1}`, ...row.map(v => v === null ? null : Number(v))])} />
+        </div>
+      </div>
+
+      <div className="card card-blue" style={{ marginBottom: '1rem' }}>
+        <div className="card-title">Lecturer's introduction</div>
+        <p style={{ margin: 0, lineHeight: 1.8 }}>
+          Let's read the question carefully. Each row is a worker/resource and each column is a task. Each number is the {isMin ? 'cost' : 'value'} for that person doing that task.
+          We need a one-to-one assignment: each worker gets one task and each task gets one worker.
+          The Hungarian Method works by reducing the matrix (row/column reduction), creating zeros, and then selecting a complete set of independent zeros.
+          {origRows.length !== origCols.length ? ' Because the table is not square, a dummy row/column is added for balancing; dummy assignments are not real work.' : ' The table is already square, so no dummy row/column is needed.'}
+        </p>
+      </div>
+
       {hungarian.steps?.length > 0 && (
         <>
           <div className="section-divider">Hungarian Method Steps</div>
@@ -677,7 +735,13 @@ function DetailsView({ result }) {
                   )}
                 </summary>
                 <div className="expander-body">
-                  <p style={{ marginBottom: '0.75rem' }}>{step.explanation}</p>
+                  <p style={{ marginBottom: '0.5rem' }}><strong>What happened / why:</strong> {step.explanation}</p>
+                  {step.operation === 'row_reduction' && <p style={{ margin: '0 0 0.5rem', fontSize: '0.83rem', color: 'var(--text-secondary)' }}><strong>Principle:</strong> Subtract the smallest value in each row so every row gets at least one zero, without changing the best assignment choice.</p>}
+                  {step.operation === 'column_reduction' && <p style={{ margin: '0 0 0.5rem', fontSize: '0.83rem', color: 'var(--text-secondary)' }}><strong>Principle:</strong> Subtract the smallest value in each column so every column gets at least one zero.</p>}
+                  {step.operation === 'cover_zeros' && <p style={{ margin: '0 0 0.5rem', fontSize: '0.83rem', color: 'var(--text-secondary)' }}><strong>Principle:</strong> Draw the minimum number of lines to cover all zeros. If the number of lines equals the matrix size, an optimal assignment is possible.</p>}
+                  {step.operation === 'matrix_adjustment' && <p style={{ margin: '0 0 0.5rem', fontSize: '0.83rem', color: 'var(--text-secondary)' }}><strong>Principle:</strong> Subtract the smallest uncovered value from uncovered cells and add it at line intersections; this creates new zeros while preserving optimal choices.</p>}
+                  {step.operation === 'final_assignment' && <p style={{ margin: '0 0 0.5rem', fontSize: '0.83rem', color: 'var(--text-secondary)' }}><strong>Principle:</strong> Pick one zero per row and column to form a complete one-to-one assignment with the minimum total.</p>}
+                  {step.min_uncovered != null && <p style={{ margin: '0 0 0.5rem', fontSize: '0.83rem', color: 'var(--text-secondary)' }}><strong>Key value:</strong> Smallest uncovered value = {fmt(step.min_uncovered)}.</p>}
 
                   {step.matrix_after?.length > 0 && (
                     <DataTable
@@ -715,6 +779,38 @@ function DetailsView({ result }) {
           )}
         </>
       )}
+
+      <div className="section-divider">Final answer and verification</div>
+      <div className="card card-green" style={{ marginBottom: '1rem' }}>
+        <div className="card-title">Final result</div>
+        <p style={{ marginTop: 0, lineHeight: 1.8 }}>
+          The best one-to-one assignment is: <strong>{assignments.map(a => `${a.row_name} → ${a.col_name} (${fmt(a.original_cost)})`).join(', ') || 'See assignment table above'}</strong>.
+        </p>
+        <p style={{ margin: '0 0 0.5rem', lineHeight: 1.8 }}>
+          <strong>Total {isMin ? 'cost' : 'value'} (from original matrix):</strong> {fmt(total)}.
+          This satisfies the one-to-one rule: each worker/resource gets one task and each task gets one worker/resource.
+        </p>
+      </div>
+
+      <div className="card" style={{ marginBottom: '1rem' }}>
+        <div className="card-title">What you should remember</div>
+        <ul style={{ margin: 0, paddingLeft: '1.1rem', lineHeight: 1.8 }}>
+          <li>Row reduction: subtract the smallest value in each row. Column reduction: subtract the smallest value in each column.</li>
+          <li>Zeros show possible assignment positions; choose independent zeros (one per row/column).</li>
+          <li>If you cannot assign all tasks, cover zeros with minimum lines and adjust the matrix using the smallest uncovered value.</li>
+          <li>Always calculate the final total using the original cost/value matrix, not the reduced matrix.</li>
+        </ul>
+      </div>
+
+      <div className="card" style={{ marginBottom: '1rem' }}>
+        <div className="card-title">Common exam mistakes</div>
+        <ul style={{ margin: 0, paddingLeft: '1.1rem', lineHeight: 1.8 }}>
+          <li>Forgetting column reduction after row reduction.</li>
+          <li>Choosing dependent zeros (two in same row/column).</li>
+          <li>Using the reduced matrix instead of the original matrix to compute final total cost.</li>
+          <li>Not handling an unbalanced (rectangular) matrix with a dummy row/column when needed.</li>
+        </ul>
+      </div>
 
       <div className="section-divider">Event Log</div>
       {(result.events || []).filter((e) => e.explanation).map((evt, i) => (

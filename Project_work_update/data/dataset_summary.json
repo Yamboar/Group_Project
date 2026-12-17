@@ -1,0 +1,20 @@
+{
+  "num_cases": 246,
+  "num_verified_traces": 246,
+  "num_failed_or_unverified": 0,
+  "num_examples_total": 18455,
+  "num_train": 14637,
+  "num_val": 1810,
+  "num_test": 2008,
+  "by_problem_type": {
+    "transportation": 123,
+    "assignment": 123
+  },
+  "by_task": {
+    "explain_event": 7704,
+    "answer_why": 10259,
+    "summarize_solution": 246,
+    "explain_optimality": 246
+  },
+  "failures_sample": []
+}

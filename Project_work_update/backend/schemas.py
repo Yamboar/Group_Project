@@ -112,6 +112,10 @@ class ExplanationResponse(BaseModel):
     summary: str = ""
     key_decisions: List[str] = []
     optimality_reason: str = ""
+    engine: Optional[str] = None
+    engine_note: Optional[str] = None
+    grounding: Optional[Dict[str, Any]] = None
+    business_report: Optional[Dict[str, Any]] = None
 
 
 class HistoryItem(BaseModel):

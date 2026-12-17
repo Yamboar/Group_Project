@@ -8,8 +8,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from dotenv import load_dotenv
 
-from backend.routers import transportation, assignment, history
+# Load .env before importing routers, because the LLM engine reads its
+# configuration (API key, base URL, model) at import time.
+load_dotenv()
+
+from backend.routers import transportation, assignment, history, llm
 from database.connection import init_database
 
 logger = logging.getLogger("xai.or")
@@ -58,6 +63,7 @@ app.add_middleware(
 app.include_router(transportation.router)
 app.include_router(assignment.router)
 app.include_router(history.router)
+app.include_router(llm.router)
 
 
 @app.get("/api/health")
@@ -82,6 +88,10 @@ def root() -> dict:
             "POST /api/transportation/explain",
             "POST /api/assignment/solve",
             "POST /api/assignment/explain",
+            "POST /api/llm/transportation/explain",
+            "POST /api/llm/assignment/explain",
+            "POST /api/llm/chat",
+            "GET /api/llm/status",
             "GET /api/history/transportation",
             "GET /api/history/assignment",
         ],

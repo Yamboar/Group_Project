@@ -102,6 +102,30 @@ class ExplanationEngine:
 
     # ── Transportation explanations ──────────────────────────────────────────
 
+    @staticmethod
+    def _name_list(data: Dict[str, Any], kind: str, indices: Any) -> str:
+        """Render 1-based source/destination indices using their labels."""
+        key = "source_names" if kind == "source" else "dest_names"
+        names: List[str] = []
+        for container in (data.get("balanced_problem"), data.get("problem")):
+            if container is None:
+                continue
+            if isinstance(container, dict):
+                names = [str(v) for v in (container.get(key) or [])]
+            else:
+                names = [str(v) for v in (getattr(container, key, None) or [])]
+            if names:
+                break
+        rendered: List[str] = []
+        for raw in indices or []:
+            try:
+                i = int(raw)
+            except (TypeError, ValueError):
+                rendered.append(str(raw))
+                continue
+            rendered.append(names[i - 1] if 1 <= i <= len(names) else str(raw))
+        return ", ".join(rendered)
+
     def _objective_summary(self, data: Dict[str, Any]) -> str:
         """Build a plain-language sentence from the objective-selection trail."""
         obj = data.get("objective_selection")
@@ -109,11 +133,16 @@ class ExplanationEngine:
             return ""
         direction = obj.get("resolved_direction")
         intent = obj.get("intent")
-        vt = obj.get("value_type", "")
+        vt = (obj.get("value_type") or "").strip().lower()
         recommended = obj.get("recommended")
         overridden = obj.get("overridden")
 
-        value_word = vt or "objective value"
+        if vt == "other":
+            value_word = (obj.get("other_description") or "").strip() or "objective value"
+        elif vt and vt != "none":
+            value_word = vt
+        else:
+            value_word = "objective value"
         verb = "maximise" if direction == "maximise" else "minimise"
 
         explainer = "The problem was solved to "
@@ -186,6 +215,7 @@ class ExplanationEngine:
             summary=summary,
             key_decisions=key_decisions,
             optimality_reason=optimality_reason,
+            business_report=self._transportation_business_report(solution_data, algo_name),
         )
 
     def _transportation_summary(
@@ -228,14 +258,14 @@ class ExplanationEngine:
         if data.get("zero_supply_sources"):
             parts.append(
                 "Source(s) with zero supply "
-                f"{data['zero_supply_sources']} were treated as dummy and received no "
-                "allocation."
+                f"{self._name_list(data, 'source', data['zero_supply_sources'])} "
+                "were treated as dummy and received no allocation."
             )
         if data.get("zero_demand_destinations"):
             parts.append(
                 "Destination(s) with zero demand "
-                f"{data['zero_demand_destinations']} were treated as dummy and "
-                "received no allocation."
+                f"{self._name_list(data, 'dest', data['zero_demand_destinations'])} "
+                "were treated as dummy and received no allocation."
             )
 
         # Optimized solution.
@@ -376,6 +406,7 @@ class ExplanationEngine:
             summary=summary,
             key_decisions=key_decisions,
             optimality_reason=optimality_reason,
+            business_report=self._assignment_business_report(solution_data),
         )
 
     def _assignment_summary(self, data: Dict[str, Any]) -> str:
@@ -446,6 +477,270 @@ class ExplanationEngine:
 
         return " ".join(parts)
 
+
+    # ?? Business reports (deterministic, from actual solver results) ????????
+
+    def _transportation_business_report(self, data: Dict[str, Any], algo_name: str) -> Dict[str, Any]:
+        initial = data.get("initial_solution")
+        optimized = data.get("optimized_solution")
+        problem = data.get("balanced_problem") or data.get("problem")
+        balancing = data.get("balancing", {}) or {}
+        verification = data.get("verification", {}) or {}
+
+        src_names = list(getattr(problem, "source_names", None) or (problem.get("source_names", []) if isinstance(problem, dict) else []))
+        dst_names = list(getattr(problem, "dest_names", None) or (problem.get("dest_names", []) if isinstance(problem, dict) else []))
+        supply = list(getattr(problem, "supply", None) or (problem.get("supply", []) if isinstance(problem, dict) else []))
+        demand = list(getattr(problem, "demand", None) or (problem.get("demand", []) if isinstance(problem, dict) else []))
+        cost_matrix = getattr(problem, "cost_matrix", None) or (problem.get("cost_matrix", []) if isinstance(problem, dict) else [])
+
+        def name_src(i): return src_names[i] if i < len(src_names) else f"Source {i+1}"
+        def name_dst(j): return dst_names[j] if j < len(dst_names) else f"Destination {j+1}"
+        def is_dummy(name): return "dummy" in str(name).lower()
+
+        alloc = None
+        if optimized is not None and getattr(optimized, "allocation", None) is not None:
+            alloc = optimized.allocation
+        elif initial is not None and getattr(initial, "allocation", None) is not None:
+            alloc = initial.allocation
+
+        init_cost = float(getattr(initial, "total_cost", 0) or 0)
+        final_cost = float(data.get("final_cost", init_cost) or init_cost)
+        optimized_applied = optimized is not None
+        improvement = init_cost - final_cost if optimized_applied else 0.0
+        pct = (improvement / init_cost * 100.0) if init_cost else 0.0
+
+        allocations = []
+        unmet = []
+        unused = []
+        if alloc:
+            for i, row in enumerate(alloc):
+                for j, qty in enumerate(row):
+                    q = float(qty or 0)
+                    if q <= 1e-9:
+                        continue
+                    src, dst = name_src(i), name_dst(j)
+                    unit_cost = None
+                    try:
+                        unit_cost = float(cost_matrix[i][j])
+                    except Exception:
+                        unit_cost = None
+                    line_cost = (unit_cost * q) if unit_cost is not None else None
+                    entry = {
+                        "from": src, "to": dst, "quantity": q,
+                        "unit_cost": unit_cost, "line_cost": line_cost,
+                        "is_dummy": is_dummy(src) or is_dummy(dst),
+                    }
+                    allocations.append(entry)
+                    if is_dummy(src) and not is_dummy(dst):
+                        unmet.append({"location": dst, "quantity": q})
+                    if is_dummy(dst) and not is_dummy(src):
+                        unused.append({"location": src, "quantity": q})
+
+        real_allocs = [a for a in allocations if not a["is_dummy"]]
+        dummy_allocs = [a for a in allocations if a["is_dummy"]]
+
+        objective = data.get("objective_selection") or {}
+        vt = (objective.get("value_type") or "").strip().lower()
+        if vt == "other":
+            vt_label = (objective.get("other_description") or "value").strip() or "value"
+        elif vt and vt != "none":
+            vt_label = vt
+        else:
+            vt_label = "cost"
+        direction = objective.get("resolved_direction") or objective.get("intent") or "minimise"
+        dir_word = "lowest" if direction == "minimise" else "highest"
+
+        # Executive summary
+        if real_allocs:
+            route_bits = [f"{a['quantity']:g} units from {a['from']} to {a['to']}" for a in real_allocs]
+            plan_text = "; ".join(route_bits)
+        else:
+            plan_text = "no real shipments were required"
+        summary = (
+            f"Recommended plan: {plan_text}. "
+            f"Based on the {vt_label} figures you provided, this plan gives the {dir_word} total {vt_label} of {final_cost:g}."
+        )
+        if optimized_applied and improvement > 1e-9:
+            summary += f" Compared with the initial plan ({init_cost:g}), this saves {improvement:g} ({pct:.1f}%)."
+        elif optimized_applied:
+            summary += " The initial plan was already the best option, so no further improvement was needed."
+
+        # Why this plan
+        reasons = []
+        reasons.append(
+            f"The plan was built using {algo_name} and checked against your supply and demand limits so every allocation is feasible."
+        )
+        if optimized_applied:
+            if improvement > 1e-9:
+                reasons.append(
+                    f"The system tested unused routes for possible {vt_label} savings using the Stepping Stone check and applied an improving adjustment, reducing the total from {init_cost:g} to {final_cost:g}."
+                )
+            reasons.append(
+                "A final Stepping Stone check found no remaining route change that would improve the total, which confirms this plan is the best among feasible options for the data provided."
+            )
+        else:
+            reasons.append("No further improvement check was run; the result shown is the initial feasible plan produced by the selected method.")
+        if dummy_allocs:
+            reasons.append("Some rows/columns were added only to balance supply and demand; they are shown separately and do not represent real shipments.")
+
+        # Practical meaning
+        meaning = []
+        for a in real_allocs:
+            if a["unit_cost"] is not None:
+                meaning.append(
+                    f"{a['from']} should supply {a['to']} with {a['quantity']:g} units at {a['unit_cost']:g} per unit (line total {a['line_cost']:g})."
+                )
+            else:
+                meaning.append(f"{a['from']} should supply {a['to']} with {a['quantity']:g} units.")
+        if unmet:
+            meaning.append("Unmet demand (no real supply available): " + ", ".join(f"{u['location']} short by {u['quantity']:g}" for u in unmet) + ".")
+        if unused:
+            meaning.append("Unused supply: " + ", ".join(f"{u['location']} has {u['quantity']:g} unallocated" for u in unused) + ".")
+
+        supply_total = sum(float(x or 0) for x in supply)
+        demand_total = sum(float(x or 0) for x in demand)
+
+        # Key findings / business meaning
+        key_findings = [
+            f"Recommended total {vt_label}: {final_cost:g} ({dir_word} among feasible options checked).",
+            f"Initial plan total: {init_cost:g}" + (f"; improvement: {improvement:g} ({pct:.1f}%)." if optimized_applied and improvement > 1e-9 else ("; no cheaper/better adjustment found." if optimized_applied else ".")),
+            f"Supply total: {supply_total:g}; demand total: {demand_total:g}.",
+        ]
+        if not unmet and not unused:
+            key_findings.append("All available supply and demand in the entered problem are fully allocated.")
+        if unmet:
+            key_findings.append("Some demand cannot be met with real supply (shown as dummy-supply allocations).")
+        if unused:
+            key_findings.append("Some supply remains unused (shown as dummy-destination allocations).")
+
+        # Assumptions / limitations
+        limitations = [
+            f"This recommendation is based only on the {vt_label} figures, supply quantities, and demand requirements you entered.",
+            "It does not account for delivery time, vehicle capacity limits beyond the totals entered, fuel, risk, or service quality unless those were included in the numbers provided.",
+        ]
+        if not verification.get("passed", True):
+            limitations.append("Verification reported an issue; review the result before acting on it.")
+        if not optimized_applied:
+            limitations.append("Stepping Stone optimization was not run, so optimality was not verified by an improvement check.")
+
+        return {
+            "headline": f"Lowest-total-{vt_label} distribution plan" if direction == "minimise" else f"Highest-total-{vt_label} distribution plan",
+            "executive_summary": summary,
+            "key_findings": key_findings,
+            "recommended_plan": real_allocs,
+            "dummy_allocations": dummy_allocs,
+            "initial_total": init_cost,
+            "final_total": final_cost,
+            "improvement": improvement,
+            "improvement_percent": pct,
+            "method": algo_name,
+            "optimized": optimized_applied,
+            "is_optimal": bool(getattr(optimized, "is_optimal", False)) if optimized_applied else False,
+            "reasons": reasons,
+            "practical_meaning": meaning,
+            "limitations": limitations,
+            "supply_total": supply_total,
+            "demand_total": demand_total,
+            "balanced": abs(supply_total - demand_total) < 1e-9 and not balancing.get("dummy_source_added") and not balancing.get("dummy_destination_added"),
+            "verification_passed": bool(verification.get("passed", False)),
+            "value_label": vt_label,
+        }
+
+    def _assignment_business_report(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        result = data.get("result")
+        problem = data.get("balanced_problem") or data.get("problem")
+        verification = data.get("verification", {}) or {}
+        if not result:
+            return {"headline": "Assignment result", "executive_summary": "No result available.", "recommended_plan": [], "reasons": [], "practical_meaning": [], "limitations": []}
+
+        row_names = list(getattr(problem, "row_names", None) or (problem.get("row_names", []) if isinstance(problem, dict) else []))
+        col_names = list(getattr(problem, "col_names", None) or (problem.get("col_names", []) if isinstance(problem, dict) else []))
+        def rname(i): return row_names[i] if i < len(row_names) else f"Worker {i+1}"
+        def cname(j): return col_names[j] if j < len(col_names) else f"Job {j+1}"
+        def is_dummy(name): return "dummy" in str(name).lower()
+
+        assignments = []
+        for a in (getattr(result, "assignments", None) or []):
+            row = a.get("row") if isinstance(a, dict) else getattr(a, "row", None)
+            col = a.get("col") if isinstance(a, dict) else getattr(a, "col", None)
+            if row is None or col is None:
+                continue
+            rn, cn = rname(int(row)), cname(int(col))
+            cost = a.get("original_cost", a.get("cost")) if isinstance(a, dict) else getattr(a, "original_cost", getattr(a, "cost", None))
+            entry = {"worker": rn, "task": cn, "cost": float(cost) if cost is not None else None,
+                     "is_dummy": is_dummy(rn) or is_dummy(cn)}
+            assignments.append(entry)
+
+        real = [a for a in assignments if not a["is_dummy"]]
+        dummy = [a for a in assignments if a["is_dummy"]]
+
+        objective = data.get("objective_selection") or {}
+        vt = (objective.get("value_type") or "").strip().lower()
+        if vt == "other":
+            vt_label = (objective.get("other_description") or "value").strip() or "value"
+        elif vt and vt != "none":
+            vt_label = vt
+        else:
+            # default from problem type
+            ptype = ""
+            prob = data.get("problem")
+            if prob is not None:
+                ptype = str(getattr(prob, "problem_type", prob.get("problem_type", "") if isinstance(prob, dict) else "")).lower()
+            vt_label = "cost" if "min" in ptype else "value"
+        direction = objective.get("resolved_direction") or objective.get("intent") or ("maximise" if "profit" in vt_label else "minimise")
+        dir_word = "lowest" if direction == "minimise" else "highest"
+
+        total = float(getattr(result, "total_cost", 0) or 0)
+        pair_bits = [f"{a['worker']} ? {a['task']}" + (f" ({a['cost']:g})" if a['cost'] is not None else "") for a in real]
+        summary = (
+            f"Recommended assignment: {', '.join(pair_bits) if pair_bits else 'none'}. "
+            f"This gives the {dir_word} total {vt_label} of {total:g}, based on the figures you provided."
+        )
+
+        reasons = [
+            "Each person/resource is matched to exactly one task, and each task is given to exactly one person/resource (a one-to-one assignment).",
+            "The Hungarian Method checked the cost table systematically and adjusted it until a complete set of zero-cost matches was possible, which guarantees the {dir_word} total {vt_label} for this data.".format(dir_word=dir_word, vt_label=vt_label),
+        ]
+        if dummy:
+            reasons.append("A dummy row/column was added only to balance the table; dummy assignments are not real work assignments.")
+
+        meaning = []
+        for a in real:
+            if a["cost"] is not None:
+                meaning.append(f"Assign {a['worker']} to {a['task']} ({vt_label} {a['cost']:g}).")
+            else:
+                meaning.append(f"Assign {a['worker']} to {a['task']}.")
+        if dummy:
+            meaning.append("Dummy assignments (no real task/resource): " + ", ".join(f"{a['worker']} ? {a['task']}" for a in dummy) + ".")
+
+        limitations = [
+            f"This recommendation is based only on the {vt_label} values you entered.",
+            "It assumes each resource can take exactly one task and each task needs exactly one resource, as entered.",
+            "It does not consider skills, preferences, deadlines, or risk unless those are reflected in the numbers provided.",
+        ]
+        if not verification.get("passed", True):
+            limitations.append("Verification reported an issue; review the result before acting on it.")
+
+        key_findings = [
+            f"Recommended total {vt_label}: {total:g} ({dir_word} for this assignment).",
+            f"Number of real assignments: {len(real)}.",
+            "All assignments are one-to-one (each resource to one task, each task to one resource)." if not dummy else "Dummy row/column was used only for balancing; real assignments remain one-to-one.",
+        ]
+        return {
+            "headline": f"Best {vt_label} assignment plan",
+            "executive_summary": summary,
+            "key_findings": key_findings,
+            "recommended_plan": real,
+            "dummy_assignments": dummy,
+            "final_total": total,
+            "method": "Hungarian Method",
+            "is_optimal": bool(getattr(result, "is_optimal", True)),
+            "reasons": reasons,
+            "practical_meaning": meaning,
+            "limitations": limitations,
+            "verification_passed": bool(verification.get("passed", False)),
+            "value_label": vt_label,
+        }
     def _assignment_key_decisions(self, data: Dict[str, Any]) -> List[str]:
         decisions: List[str] = []
         events_raw = data.get("events", [])
