@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import EditableMatrix from '../components/EditableMatrix.jsx'
 import DataTable from '../components/DataTable.jsx'
-import ObjectiveSelector, { ObjectiveTrail } from '../components/ObjectiveSelector.jsx'
+import ObjectiveSelector from '../components/ObjectiveSelector.jsx'
 import AITab from '../components/AITab.jsx'
+import SolutionReport from '../components/SolutionReport.jsx'
 import { solveAssignment, explainAssignment } from '../api/client.js'
-import { fmtUnit, withUnit, unitFor } from '../utils/units.js'
 
 const fmt = (v) =>
   Number(v).toLocaleString(undefined, {
@@ -32,7 +32,6 @@ function Assignment() {
 
   const [result,      setResult]      = useState(null)
   const [explanation, setExplanation] = useState(null)
-  const [aiExplanation, setAiExplanation] = useState(null)
   const [lastPayload, setLastPayload] = useState(null)
   const [loading,     setLoading]     = useState(false)
   const [error,       setError]       = useState('')
@@ -116,7 +115,6 @@ function Assignment() {
     setError('')
     setResult(null)
     setExplanation(null)
-    setAiExplanation(null)
 
     if (invalidCells.length > 0) {
       setError(
@@ -344,7 +342,12 @@ function Assignment() {
               Input your problem and click Solve to see results.
             </div>
           ) : (
-            <SolutionView result={result} explanation={explanation} />
+            <SolutionReport
+              problemType="Assignment"
+              result={result}
+              explanation={explanation}
+              onOpenSteps={() => setTab('details')}
+            />
           )}
         </div>
       )}
@@ -377,12 +380,9 @@ function Assignment() {
           ) : (
             <AITab
               problemType="Assignment"
-              payload={lastPayload}
               result={result}
               verifiedExplanation={explanation}
-              aiExplanation={aiExplanation}
-              onAiExplanation={setAiExplanation}
-              onOpenSteps={() => setTab('steps')}
+              onOpenSteps={() => setTab('details')}
             />
           )}
         </div>
@@ -390,266 +390,13 @@ function Assignment() {
     </div>
   )
 }
-function SolutionView({ result, explanation }) {
-  if (!result) return null
 
-  if (!result.success) {
-    return (
-      <div className="alert alert-error">
-        <span className="alert-icon">❌</span>
-        {(result.errors || []).join('; ')}
-      </div>
-    )
-  }
-
-  const nonDummy = (result.result?.assignments || []).filter(
-    (a) => !a.row_name?.startsWith('Dummy') && !a.col_name?.startsWith('Dummy'),
-  )
-
-  const obj = result.objective_selection
-  const isMax = (obj?.resolved_direction || obj?.intent) === 'maximise'
-  const fallback = isMax ? 'profit' : 'cost'
-  const rawVt = obj?.value_type
-  const valueLabel = rawVt === 'other'
-    ? (obj?.other_description || fallback)
-    : (rawVt && rawVt !== 'none' ? rawVt : fallback)
-  const unit = unitFor(result.objective_selection)
-  const restrictedCells = result.problem?.restricted_cells || []
-
-  return (
-    <div>
-      {/* Objective selection */}
-      <ObjectiveTrail objective={result.objective_selection} />
-
-      {/* Restricted assignments */}
-      {restrictedCells.length > 0 && (
-        <div className="alert alert-warning">
-          <span className="alert-icon">🚫</span>
-          <strong>{restrictedCells.length} restricted assignment{restrictedCells.length === 1 ? '' : 's'}:</strong>{' '}
-          {restrictedCells
-            .map(([r, c]) => `${result.problem?.row_names?.[r] ?? `Worker ${r + 1}`} → ${result.problem?.col_names?.[c] ?? `Job ${c + 1}`}`)
-            .join(', ')}
-          <span style={{ marginLeft: '0.5rem' }}>— these cells are forbidden and never assigned.</span>
-        </div>
-      )}
-
-      {/* Cost highlight */}
-      <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(3,1fr)', marginBottom: '1.5rem' }}>
-        <div className="stat-card stat-card-purple" style={{ gridColumn: '1 / 2' }}>
-          <div className="stat-icon">🏆</div>
-          <div className="stat-value gradient">{fmtUnit(result.final_cost, unit)}</div>
-          <div className="stat-label">Optimal Total {valueLabel[0].toUpperCase() + valueLabel.slice(1)}</div>
-        </div>
-        <div className="stat-card stat-card-blue">
-          <div className="stat-icon">👥</div>
-          <div className="stat-value">{nonDummy.length}</div>
-          <div className="stat-label">Assignments Made</div>
-        </div>
-        <div className="stat-card stat-card-green">
-          <div className="stat-icon">✅</div>
-          <div className="stat-value" style={{ fontSize: '1.25rem' }}>
-            {result.verification?.passed ? 'Passed' : 'Failed'}
-          </div>
-          <div className="stat-label">Verification</div>
-        </div>
-      </div>
-
-      {/* Assignment table */}
-      {nonDummy.length > 0 && (
-        <>
-          <div className="section-divider">Optimal Assignment</div>
-          <DataTable
-            columns={['#', 'Worker / Resource', 'Job / Task', valueLabel[0].toUpperCase() + valueLabel.slice(1)]}
-            rows={nonDummy.map((a, i) => [
-              i + 1,
-              a.row_name,
-              a.col_name,
-              withUnit(fmt(a.original_cost), unit),
-            ])}
-          />
-        </>
-      )}
-
-      {/* All optimal plans */}
-      {(result.number_of_optimal_assignments || 0) > 1 && (
-        <AllOptimalPlans
-          count={result.number_of_optimal_assignments}
-          plans={result.all_optimal_assignments || []}
-          truncated={result.optimal_assignments_truncated}
-          problem={result.problem}
-        />
-      )}
-
-      {/* Verification */}
-      {result.verification && (
-        result.verification.passed ? (
-          <div className="alert alert-success">
-            <span className="alert-icon">✔️</span>
-            Valid one-to-one assignment — each worker assigned to exactly one unique job.
-          </div>
-        ) : (
-          <div className="alert alert-error">
-            <span className="alert-icon">❌</span>
-            Verification failed: {(result.verification.issues || []).join('; ')}
-          </div>
-        )
-      )}
-
-      {/* XAI */}
-      <div className="section-divider">XAI Explanations</div>
-      {explanation ? (
-        <>
-          <div className="card card-teal">
-            <div className="card-title">💬 Summary</div>
-            <p style={{ fontSize: '0.9rem', color: 'var(--gray-700)', lineHeight: 1.7 }}>
-              {explanation.summary}
-            </p>
-          </div>
-
-          {explanation.key_decisions?.length > 0 && (
-            <div className="expander">
-              <details>
-                <summary className="expander-header">📌 Assignment Details</summary>
-                <div className="expander-body">
-                  <ul>
-                    {explanation.key_decisions.map((d, i) => (
-                      <li key={i} style={{ marginBottom: '0.4rem' }}>{d}</li>
-                    ))}
-                  </ul>
-                </div>
-              </details>
-            </div>
-          )}
-
-          {explanation.optimality_reason && (
-            <div className="expander">
-              <details>
-                <summary className="expander-header">🏆 Why is this optimal?</summary>
-                <div className="expander-body">{explanation.optimality_reason}</div>
-              </details>
-            </div>
-          )}
-        </>
-      ) : (
-        <div className="alert alert-info">
-          <span className="alert-icon">ℹ️</span>
-          Re-solve to regenerate explanations.
-        </div>
-      )}
-
-      {/* Plain-English interpretation */}
-      <div className="section-divider">📝 Plain-English Interpretation</div>
-      <PlainEnglishInterpretation result={result} />
-    </div>
-  )
-}
-
-/* ───────── All optimal plans ─────────────────────── */
-function AllOptimalPlans({ count, plans, truncated, problem }) {
-  const origRows = problem?.row_names || []
-  const origCols = problem?.col_names || []
-  const rowName = (r) => origRows[r] ?? `Row ${r + 1}`
-  const colName = (c) => origCols[c] ?? `Col ${c + 1}`
-
-  // Each plan covers the balanced matrix; present only the real assignments.
-  const realAssigns = (plan) =>
-    plan.filter(([r, c]) => r < origRows.length && c < origCols.length)
-
-  return (
-    <div className="expander">
-      <details>
-        <summary className="expander-header" style={{ color: 'var(--brand-green)' }}>
-          🎯 {count} Optimal Plan{count === 1 ? '' : 's'}
-          {truncated ? ' (showing first ' + plans.length + ')' : ''}
-        </summary>
-        <div className="expander-body">
-          <p style={{ fontSize: '0.88rem', color: 'var(--gray-700)', lineHeight: 1.7 }}>
-            Every plan below gives the same optimal total — pick whichever suits
-            your situation best (e.g. avoid a particular pairing, or spread work
-            differently). The trade-off is free: the total cost stays identical.
-          </p>
-          {truncated && (
-            <div className="alert alert-warning" style={{ marginBottom: '0.75rem' }}>
-              <span className="alert-icon">⚠️</span>
-              Many alternative optimal plans exist; showing the first {plans.length}.
-              The true count is reported in the summary above.
-            </div>
-          )}
-          {plans.map((plan, i) => (
-            <div key={i} style={{ marginBottom: '1rem' }}>
-              <div
-                className="badge"
-                style={{ marginBottom: '0.4rem', fontStyle: 'normal', background: 'var(--brand-green)' }}
-              >
-                Plan {i + 1}
-              </div>
-              <DataTable
-                columns={['#', 'Worker / Resource', 'Job / Task']}
-                rows={realAssigns(plan).map(([r, c], j) => [j + 1, rowName(r), colName(c)])}
-              />
-            </div>
-          ))}
-        </div>
-      </details>
-    </div>
-  )
-}
-
-/* ───────── Plain-English interpretation ────────── */
-function PlainEnglishInterpretation({ result }) {
-  const assignments = (result.result?.assignments || []).filter(
-    (a) => !a.row_name?.startsWith('Dummy') && !a.col_name?.startsWith('Dummy'),
-  )
-  const total = result.final_cost ?? result.result?.total_cost ?? 0
-
-  if (assignments.length === 0) {
-    return <div className="alert alert-info"><span className="alert-icon">ℹ️</span>No assignment available to interpret.</div>
-  }
-
-  const obj = result.objective_selection
-  const direction = obj?.resolved_direction || obj?.intent || 'minimise'
-  const isMax = direction === 'maximise'
-  const fallback = isMax ? 'profit' : 'cost'
-  const rawVt = obj?.value_type
-  const vt = rawVt === 'other'
-    ? (obj?.other_description || fallback)
-    : (rawVt && rawVt !== 'none' ? rawVt : fallback)
-  const verb = isMax ? 'maximise' : 'minimise'
-  const unit = unitFor(result.objective_selection)
-
-  const totalText = withUnit(fmt(total), unit)
-  const assignText = assignments
-    .map((a) => `assign ${a.row_name} to do ${a.col_name}`)
-    .join(', and ')
-
-  const pieces = assignments.map(
-    (a, i) =>
-      `${a.row_name} → ${a.col_name} (${vt} ${withUnit(fmt(a.original_cost), unit)})` +
-      (i === assignments.length - 1 ? '.' : '; '),
-  )
-
-  return (
-    <div className="card card-teal">
-      <p style={{ fontSize: '0.92rem', color: 'var(--gray-800)', lineHeight: 1.85 }}>
-        To achieve the best results — {verb} the total {vt} to <strong>{totalText}</strong> —
-        {assignText}.
-      </p>
-      <p style={{ fontSize: '0.88rem', color: 'var(--gray-700)', lineHeight: 1.8, marginTop: '0.5rem' }}>
-        More precisely: {pieces.join(' ')}
-      </p>
-    </div>
-  )
-}
-
-/* ───────── Details / Hungarian steps ───────────── */
 function DetailsView({ result }) {
   const hungarian = result.result
   if (!hungarian) {
-    return <div className="alert alert-info"><span className="alert-icon">ℹ️</span>No solution data.</div>
+    return <div className="alert alert-info"><span className="alert-icon">i</span>No solution data.</div>
   }
 
-  // Reconstruct the balanced (square, dummy-filled) row/column names so the
-  // step tables reflect the user's labels.
   const prob = result.problem
   const origRows = prob?.row_names || []
   const origCols = prob?.col_names || []
@@ -661,8 +408,6 @@ function DetailsView({ result }) {
   const matrixCols = ['', ...balCols]
   const restrictedCells = prob?.restricted_cells || []
 
-  /* Keep null (Restricted) cells as null so they render hatched & empty,
-     never as a number. */
   const fmtMatrix = (v) =>
     v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v)
   const matrixRow = (row, r) => [balRows[r] ?? `R${r+1}`, ...row.map(fmtMatrix)]
@@ -684,6 +429,22 @@ function DetailsView({ result }) {
     const cn = (a.col_name ?? balCols[a.col] ?? '').toLowerCase()
     return !rn.includes('dummy') && !cn.includes('dummy')
   })
+
+  const [showAll, setShowAll] = useState(false)
+  const [stepIdx, setStepIdx] = useState(0)
+  const steps = hungarian.steps || []
+
+  const opNarration = (op) => {
+    switch (op) {
+      case 'initial_matrix': return "Let's start by writing the cost/value matrix clearly. This is our starting point."
+      case 'row_reduction': return "Now we do row reduction. For each row, find the smallest value in that row and subtract it from every value in the same row. This creates at least one zero in each row."
+      case 'column_reduction': return "Next we do column reduction. For each column, find the smallest value in that column and subtract it from every value in that column. This creates zeros in columns too."
+      case 'cover_zeros': return "Now we test whether we can make a complete assignment. We cover all zeros using the minimum number of horizontal and vertical lines."
+      case 'matrix_adjustment': return "We cannot make a complete assignment yet. So we adjust the matrix: subtract the smallest uncovered value from uncovered cells, and add it where lines cross. This creates new zeros."
+      case 'final_assignment': return "Now we can select independent zeros (one per row and one per column). This gives the final one-to-one assignment."
+      default: return "Let's examine this step carefully."
+    }
+  }
 
   return (
     <div>
@@ -709,12 +470,28 @@ function DetailsView({ result }) {
         </p>
       </div>
 
-      {hungarian.steps?.length > 0 && (
+      {steps.length > 0 && (
         <>
           <div className="section-divider">Hungarian Method Steps</div>
-          {hungarian.steps.map((step, i) => (
-            <div className="expander" key={i}>
-              <details>
+          <div className="card" style={{ marginBottom: '0.75rem', padding: '0.85rem 1rem' }}>
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+              <strong style={{ fontSize: '0.9rem' }}>Progress:</strong>
+              <span style={{ color: 'var(--text-secondary)', fontSize: '0.88rem' }}>{steps.length} step(s)</span>
+              <span style={{ flex: 1 }} />
+              <button className="btn btn-secondary btn-sm" onClick={() => setShowAll(v => !v)}>{showAll ? 'Collapse all steps' : 'Expand all steps'}</button>
+            </div>
+            <div style={{ marginTop: '0.6rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+              <button className="btn btn-secondary btn-sm" disabled={stepIdx <= 0} onClick={() => setStepIdx(i => Math.max(0, i - 1))}>Previous</button>
+              <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Step {stepIdx + 1} of {steps.length}</span>
+              <button className="btn btn-secondary btn-sm" disabled={stepIdx >= steps.length - 1} onClick={() => setStepIdx(i => Math.min(steps.length - 1, i + 1))}>Next</button>
+            </div>
+          </div>
+
+          {steps.map((step, i) => {
+            const isFocus = i === stepIdx
+            return (
+            <div className="expander" key={i} style={(!showAll && !isFocus) ? { opacity: 0.72 } : undefined}>
+              <details open={showAll || isFocus}>
                 <summary className="expander-header">
                   <span
                     className="badge"
@@ -730,61 +507,83 @@ function DetailsView({ result }) {
                   Step {step.step_number}
                   {step.min_uncovered != null && (
                     <span style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginLeft: '0.5rem' }}>
-                      · min = {fmt(step.min_uncovered)}
+                      (min uncovered = {fmt(step.min_uncovered)})
                     </span>
                   )}
+                  {isFocus && !showAll ? <span style={{ marginLeft: '0.5rem', fontSize: '0.75rem', color: 'var(--brand-purple)' }}>(current)</span> : null}
                 </summary>
                 <div className="expander-body">
-                  <p style={{ marginBottom: '0.5rem' }}><strong>What happened / why:</strong> {step.explanation}</p>
-                  {step.operation === 'row_reduction' && <p style={{ margin: '0 0 0.5rem', fontSize: '0.83rem', color: 'var(--text-secondary)' }}><strong>Principle:</strong> Subtract the smallest value in each row so every row gets at least one zero, without changing the best assignment choice.</p>}
-                  {step.operation === 'column_reduction' && <p style={{ margin: '0 0 0.5rem', fontSize: '0.83rem', color: 'var(--text-secondary)' }}><strong>Principle:</strong> Subtract the smallest value in each column so every column gets at least one zero.</p>}
-                  {step.operation === 'cover_zeros' && <p style={{ margin: '0 0 0.5rem', fontSize: '0.83rem', color: 'var(--text-secondary)' }}><strong>Principle:</strong> Draw the minimum number of lines to cover all zeros. If the number of lines equals the matrix size, an optimal assignment is possible.</p>}
-                  {step.operation === 'matrix_adjustment' && <p style={{ margin: '0 0 0.5rem', fontSize: '0.83rem', color: 'var(--text-secondary)' }}><strong>Principle:</strong> Subtract the smallest uncovered value from uncovered cells and add it at line intersections; this creates new zeros while preserving optimal choices.</p>}
-                  {step.operation === 'final_assignment' && <p style={{ margin: '0 0 0.5rem', fontSize: '0.83rem', color: 'var(--text-secondary)' }}><strong>Principle:</strong> Pick one zero per row and column to form a complete one-to-one assignment with the minimum total.</p>}
-                  {step.min_uncovered != null && <p style={{ margin: '0 0 0.5rem', fontSize: '0.83rem', color: 'var(--text-secondary)' }}><strong>Key value:</strong> Smallest uncovered value = {fmt(step.min_uncovered)}.</p>}
+                  <p style={{ margin: '0 0 0.5rem', lineHeight: 1.8 }}><strong>Lecturer:</strong> {opNarration(step.operation)}</p>
+                  <p style={{ marginBottom: '0.5rem', lineHeight: 1.8 }}><strong>What happened (solver trace):</strong> {step.explanation}</p>
+                  {step.detailed && step.detailed !== step.explanation && (
+                    <p style={{ margin: '0 0 0.5rem', fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.7 }}><strong>Detail:</strong> {step.detailed}</p>
+                  )}
+
+                  {step.min_uncovered != null && <p style={{ margin: '0 0 0.5rem', fontSize: '0.86rem' }}><strong>Smallest uncovered value:</strong> {fmt(step.min_uncovered)} (used for matrix adjustment).</p>}
+                  {step.zero_positions?.length > 0 && <p style={{ margin: '0 0 0.5rem', fontSize: '0.86rem' }}><strong>Zero positions (trace):</strong> {step.zero_positions.map(([r,c]) => `${balRows[r]} / ${balCols[c]}`).join(', ')}</p>}
+
+                  {step.matrix_before?.length > 0 && step.operation !== 'initial_matrix' && (
+                    <>
+                      <p style={{ margin: '0.25rem 0 0.25rem', fontWeight: 700, fontSize: '0.84rem' }}>Matrix before this step</p>
+                      <DataTable columns={matrixCols} rows={step.matrix_before.map(matrixRow)} restrictedCells={restrictedCells} />
+                    </>
+                  )}
 
                   {step.matrix_after?.length > 0 && (
-                    <DataTable
-                      columns={matrixCols}
-                      rows={step.matrix_after.map(matrixRow)}
-                      restrictedCells={restrictedCells}
-                    />
+                    <>
+                      <p style={{ margin: '0.6rem 0 0.25rem', fontWeight: 700, fontSize: '0.84rem' }}>{step.operation === 'initial_matrix' ? 'Initial matrix' : 'Matrix after this step'}</p>
+                      <DataTable columns={matrixCols} rows={step.matrix_after.map(matrixRow)} restrictedCells={restrictedCells} />
+                    </>
                   )}
 
                   {step.lines_covering_zeros?.length > 0 && (
-                    <p style={{ marginTop: '0.5rem', fontSize: '0.83rem' }}>
-                      <strong>Covering lines:</strong>{' '}
-                      {step.lines_covering_zeros
-                        .map((l) => `${l.type === 'row' ? balRows[l.index] : balCols[l.index]}`)
-                        .join(', ')}
+                    <p style={{ marginTop: '0.5rem', fontSize: '0.86rem', lineHeight: 1.7 }}>
+                      <strong>Covering lines (minimum):</strong>{' '}
+                      {step.lines_covering_zeros.map((l) => `${l.type === 'row' ? `Row (${balRows[l.index]})` : `Column (${balCols[l.index]})`}`).join(', ')}.
+                      {' '}If the number of lines equals the matrix size, we can make a complete assignment.
                     </p>
                   )}
                 </div>
               </details>
             </div>
-          ))}
+          )})}
         </>
       )}
 
-      {hungarian.final_matrix?.length > 0 && (
-        <>
-          <div className="section-divider">Final Reduced Matrix</div>
-          <DataTable
-            columns={matrixCols}
-            rows={hungarian.final_matrix.map(matrixRow)}
-            restrictedCells={restrictedCells}
-          />
-          {restrictedCells.length > 0 && (
-            <span className="cell-hint">🚫 Hatched cells are Restricted (forbidden) and are excluded from every Hungarian step.</span>
-          )}
-        </>
+      <div className="section-divider">Final Assignment</div>
+      {hungarian.assignments?.length > 0 && (
+        <div className="card card-green" style={{ marginBottom: '1rem' }}>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead><tr><th>Worker / Resource</th><th>Assigned To</th><th>Cost</th></tr></thead>
+              <tbody>
+                {hungarian.assignments.map((a, i) => {
+                  const rowName = a.row_name ?? `Row ${a.row + 1}`
+                  const colName = a.col_name ?? `Col ${a.col + 1}`
+                  const isDummy = (rowName ?? '').toLowerCase().includes('dummy') || (colName ?? '').toLowerCase().includes('dummy')
+                  return (
+                    <tr key={i} style={isDummy ? { opacity: 0.7 } : undefined}>
+                      <td className={isDummy ? '' : 'fw-600'}>{rowName}</td>
+                      <td>{colName}{isDummy ? ' (dummy)' : ''}</td>
+                      <td style={{ color: 'var(--brand-blue)', fontWeight: 700 }}>{isDummy ? '0 (dummy)' : fmt(a.original_cost)}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+          {(() => {
+            const objectiveLabel = result.objective_selection?.objective_label || 'Cost'
+            return <p style={{ marginTop: '0.625rem', fontWeight: 700, fontSize: '0.95rem' }}>Total {String(objectiveLabel).toLowerCase()}: {fmt(hungarian.total_cost)}</p>
+          })()}
+        </div>
       )}
 
       <div className="section-divider">Final answer and verification</div>
       <div className="card card-green" style={{ marginBottom: '1rem' }}>
         <div className="card-title">Final result</div>
         <p style={{ marginTop: 0, lineHeight: 1.8 }}>
-          The best one-to-one assignment is: <strong>{assignments.map(a => `${a.row_name} → ${a.col_name} (${fmt(a.original_cost)})`).join(', ') || 'See assignment table above'}</strong>.
+          The best one-to-one assignment is: <strong>{assignments.map(a => `${a.row_name} ? ${a.col_name} (${fmt(a.original_cost)})`).join(', ') || 'See assignment table above'}</strong>.
         </p>
         <p style={{ margin: '0 0 0.5rem', lineHeight: 1.8 }}>
           <strong>Total {isMin ? 'cost' : 'value'} (from original matrix):</strong> {fmt(total)}.
@@ -813,22 +612,18 @@ function DetailsView({ result }) {
       </div>
 
       <div className="section-divider">Event Log</div>
-      {(result.events || []).filter((e) => e.explanation).map((evt, i) => (
-        <div className="expander" key={i}>
-          <details>
-            <summary className="expander-header">
-              <span
-                className="badge badge-blue"
-                style={{ marginRight: '0.625rem', textTransform: 'none', fontSize: '0.72rem' }}
-              >
-                {evt.operation}
-              </span>
-              {evt.explanation?.split('.')[0]}.
-            </summary>
-            <div className="expander-body">{evt.explanation}</div>
-          </details>
-        </div>
-      ))}
+      {hungarian.events?.length > 0 ? (
+        hungarian.events.map((evt, i) => (
+          <div className="expander" key={i}>
+            <details>
+              <summary className="expander-header">{evt.description}</summary>
+              <div className="expander-body">{evt.explanation}</div>
+            </details>
+          </div>
+        ))
+      ) : (
+        <p style={{ color: 'var(--text-muted)' }}>No events recorded.</p>
+      )}
     </div>
   )
 }

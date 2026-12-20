@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import EditableMatrix from '../components/EditableMatrix.jsx'
 import DataTable from '../components/DataTable.jsx'
-import ObjectiveSelector, { ObjectiveTrail } from '../components/ObjectiveSelector.jsx'
+import ObjectiveSelector from '../components/ObjectiveSelector.jsx'
 import AITab from '../components/AITab.jsx'
+import SolutionReport from '../components/SolutionReport.jsx'
 import { solveTransportation, explainTransportation } from '../api/client.js'
-import { fmtUnit, withUnit, unitFor } from '../utils/units.js'
 
 const METHODS = [
   { id: 'nwc',    label: 'North-West Corner',      short: 'NWC',    icon: '↖️' },
@@ -41,7 +41,6 @@ function Transportation() {
   )
   const [result,      setResult]      = useState(null)
   const [explanation, setExplanation] = useState(null)
-  const [aiExplanation, setAiExplanation] = useState(null)
   const [lastPayload, setLastPayload] = useState(null)
   const [loading,     setLoading]     = useState(false)
   const [error,       setError]       = useState('')
@@ -133,7 +132,6 @@ function Transportation() {
     setError('')
     setResult(null)
     setExplanation(null)
-    setAiExplanation(null)
 
     if (invalidCells.length > 0) {
       setError(
@@ -451,10 +449,11 @@ function Transportation() {
               Input your problem and click Solve to see results here.
             </div>
           ) : (
-            <SolutionView
+            <SolutionReport
+              problemType="Transportation"
               result={result}
               explanation={explanation}
-              methodLabel={METHODS.find((m) => METHOD_MAP[m.id] === METHOD_MAP[methodId])?.label ?? ''}
+              onOpenSteps={() => setTab('details')}
             />
           )}
         </div>
@@ -488,12 +487,9 @@ function Transportation() {
           ) : (
             <AITab
               problemType="Transportation"
-              payload={lastPayload}
               result={result}
               verifiedExplanation={explanation}
-              aiExplanation={aiExplanation}
-              onAiExplanation={setAiExplanation}
-              onOpenSteps={() => setTab('steps')}
+              onOpenSteps={() => setTab('details')}
             />
           )}
         </div>
@@ -501,271 +497,7 @@ function Transportation() {
     </div>
   )
 }
-function SolutionView({ result, explanation, methodLabel }) {
-  if (!result) return null
 
-  if (!result.success) {
-    return (
-      <div className="alert alert-error">
-        <span className="alert-icon">❌</span>
-        {(result.errors || []).join('; ')}
-      </div>
-    )
-  }
-
-  const balanced          = result.balanced_problem
-  const initial           = result.initial_solution
-  const optimized         = result.optimized_solution
-  const balancingEvents   = result.balancing?.events || []
-  const needsBalancing    = !result.balancing?.is_balanced
-  const initCost          = initial?.total_cost ?? 0
-  const optCost           = optimized?.total_cost
-  const reduction         = initCost - (optCost ?? initCost)
-  const pct               = initCost > 0 ? ((reduction / initCost) * 100).toFixed(1) : '0'
-  const namesR            = balanced?.source_names || []
-  const namesC            = balanced?.dest_names   || []
-  const unit              = unitFor(result.objective_selection)
-  const restrictedCells   = result.problem?.restricted_cells || []
-  const pNamesR           = result.problem?.source_names || namesR
-  const pNamesC           = result.problem?.dest_names   || namesC
-
-  const buildRows = (alloc) =>
-    alloc.map((row, i) => [namesR[i] ?? `S${i+1}`, ...row.map(Number)])
-  const cols = ['', ...namesC]
-
-  return (
-    <div>
-      {/* Objective selection */}
-      <ObjectiveTrail objective={result.objective_selection} />
-
-      {/* Restricted routes */}
-      {restrictedCells.length > 0 && (
-        <div className="alert alert-warning">
-          <span className="alert-icon">🚫</span>
-          <strong>{restrictedCells.length} restricted route{restrictedCells.length === 1 ? '' : 's'}:</strong>{' '}
-          {restrictedCells
-            .map(([r, c]) => `${pNamesR[r] ?? `S${r + 1}`} → ${pNamesC[c] ?? `D${c + 1}`}`)
-            .join(', ')}
-          <span style={{ marginLeft: '0.5rem' }}>— these routes are forbidden and never allocated.</span>
-        </div>
-      )}
-
-      {/* Balancing notice */}
-      {needsBalancing && (
-        <>
-          <div className="section-divider">Balancing</div>
-          {balancingEvents.map((evt, i) => (
-            <div key={i} className="alert alert-info">
-              <span className="alert-icon">⚖️</span>{evt.explanation}
-            </div>
-          ))}
-        </>
-      )}
-
-      {/* Cost summary cards */}
-      <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(3,1fr)', marginBottom: '1.5rem' }}>
-        <div className="stat-card stat-card-blue">
-          <div className="stat-icon">📊</div>
-          <div className="stat-value">{fmtUnit(initCost, unit)}</div>
-          <div className="stat-label">Initial Cost · {methodLabel}</div>
-        </div>
-        {optimized && (
-          <>
-            <div className="stat-card stat-card-purple">
-              <div className="stat-icon">⚡</div>
-              <div className="stat-value gradient">{fmtUnit(optCost, unit)}</div>
-              <div className="stat-label">Optimized Cost</div>
-            </div>
-            <div className="stat-card stat-card-green">
-              <div className="stat-icon">📉</div>
-              <div className="stat-value">{pct}%</div>
-              <div className="stat-label">Cost Reduction</div>
-            </div>
-          </>
-        )}
-      </div>
-
-      {/* Initial allocation */}
-      <div className="section-divider">Initial Solution — {methodLabel}</div>
-      <DataTable columns={cols} rows={buildRows(initial.allocation)} highlightZeros />
-
-      {/* Optimized allocation */}
-      {optimized && (
-        <>
-          <div className="section-divider">Optimized Solution — Stepping Stone</div>
-          {reduction > 1e-9 ? (
-            <div className="alert alert-success">
-              <span className="alert-icon">🎉</span>
-              Cost reduced from <strong>{fmtUnit(initCost, unit)}</strong> → <strong>{fmtUnit(optCost, unit)}</strong>
-              &nbsp;(saved {fmtUnit(reduction, unit)}, {pct}% improvement)
-              {optimized.is_optimal && (
-                <span className="badge badge-green" style={{ marginLeft: '0.75rem' }}>
-                  ✓ Globally Optimal
-                </span>
-              )}
-            </div>
-          ) : (
-            <div className="alert alert-info">
-              <span className="alert-icon">✅</span>
-              Initial solution was already optimal — no further improvement possible.
-            </div>
-          )}
-          <DataTable columns={cols} rows={buildRows(optimized.allocation)} highlightZeros />
-        </>
-      )}
-
-      {/* Cost matrix for reference */}
-      {balanced && (
-        <>
-          <div className="section-divider">Balanced Cost Matrix</div>
-          <DataTable
-            columns={['', ...namesC]}
-            rows={balanced.cost_matrix.map((row, i) => [namesR[i] ?? `S${i+1}`, ...row.map(Number)])}
-            restrictedCells={balanced.restricted_cells || []}
-          />
-          {restrictedCells.length > 0 && (
-            <span className="cell-hint">🚫 Hatched cells are restricted (forbidden) routes.</span>
-          )}
-        </>
-      )}
-
-      {/* Verification */}
-      {result.verification && (
-        result.verification.passed ? (
-          <div className="alert alert-success">
-            <span className="alert-icon">✔️</span>
-            Verification passed — all supply and demand constraints satisfied.
-          </div>
-        ) : (
-          <div className="alert alert-error">
-            <span className="alert-icon">❌</span>
-            Verification failed: {(result.verification.issues || []).join('; ')}
-          </div>
-        )
-      )}
-
-      {/* Explanations */}
-      <div className="section-divider">XAI Explanations</div>
-      {explanation ? (
-        <>
-          <div className="card card-purple">
-            <div className="card-title">💬 Summary</div>
-            <p style={{ fontSize: '0.9rem', color: 'var(--gray-700)', lineHeight: 1.7 }}>
-              {explanation.summary}
-            </p>
-          </div>
-
-          {explanation.key_decisions?.length > 0 && (
-            <div className="expander">
-              <details>
-                <summary className="expander-header">📌 Key Allocation Decisions</summary>
-                <div className="expander-body">
-                  <ul>
-                    {explanation.key_decisions.map((d, i) => (
-                      <li key={i} style={{ marginBottom: '0.5rem' }}>{d}</li>
-                    ))}
-                  </ul>
-                </div>
-              </details>
-            </div>
-          )}
-
-          {explanation.optimality_reason && (
-            <div className="expander">
-              <details>
-                <summary className="expander-header">🏆 Why is this solution optimal?</summary>
-                <div className="expander-body">{explanation.optimality_reason}</div>
-              </details>
-            </div>
-          )}
-        </>
-      ) : (
-        <div className="alert alert-info">
-          <span className="alert-icon">ℹ️</span>
-          Re-solve to regenerate explanations.
-        </div>
-      )}
-
-      {/* Plain-English interpretation */}
-      <div className="section-divider">📝 Plain-English Interpretation</div>
-      <PlainEnglishInterpretation
-        initial={initial}
-        optimized={optimized}
-        namesR={namesR}
-        namesC={namesC}
-        finalCost={optCost ?? result.final_cost}
-        isOptimized={Boolean(optimized)}
-        unit={unit}
-        objective={result.objective_selection}
-      />
-    </div>
-  )
-}
-
-/* ───────── Plain-English interpretation ────────── */
-function PlainEnglishInterpretation({ initial, optimized, namesR, namesC, finalCost, isOptimized, unit, objective }) {
-  const alloc = optimized?.allocation || initial?.allocation
-  if (!alloc) {
-    return <div className="alert alert-info"><span className="alert-icon">ℹ️</span>No allocation available to interpret.</div>
-  }
-
-  const obj = objective
-  const fallback = 'cost'
-  const rawVt = obj?.value_type
-  const vt = rawVt === 'other'
-    ? (obj?.other_description || fallback)
-    : (rawVt && rawVt !== 'none' ? rawVt : fallback)
-
-  const routes = []
-  let realRoutes = []
-  let dummyNotes = []
-  for (let i = 0; i < alloc.length; i++) {
-    for (let j = 0; j < alloc[i].length; j++) {
-      const qty = Number(alloc[i][j] || 0)
-      if (qty === 0) continue
-      const src = namesR[i] ?? `S${i+1}`
-      const dst = namesC[j] ?? `D${j+1}`
-      const isSrcDummy = src.toLowerCase().includes('dummy')
-      const isDstDummy = dst.toLowerCase().includes('dummy')
-      if (isSrcDummy || isDstDummy) {
-        dummyNotes.push(
-          `${qty.toLocaleString()} unit${qty === 1 ? '' : 's'} left unfulfilled` +
-          (isDstDummy ? ` from ${src}` : ` at ${dst}`),
-        )
-        continue
-      }
-      realRoutes.push({ src, dst, qty })
-      routes.push(`${qty.toLocaleString()} units from ${src} to ${dst}`)
-    }
-  }
-
-  const finalLabel = isOptimized ? 'best (lowest)' : 'best-known'
-  const totalText = withUnit(fmt(finalCost), unit)
-  const routeText = routes.length > 0
-    ? routes.slice(0, -1).join(', ') + (routes.length > 1 ? ', and ' : '') + routes[routes.length - 1]
-    : 'no shipments were made'
-
-  return (
-    <div className="card card-teal">
-      <p style={{ fontSize: '0.92rem', color: 'var(--gray-800)', lineHeight: 1.85 }}>
-        To achieve the {finalLabel} total {vt} of <strong>{totalText}</strong>, the
-        best plan is to ship {routeText}.
-      </p>
-      {realRoutes.length > 1 && (
-        <p style={{ fontSize: '0.88rem', color: 'var(--gray-700)', lineHeight: 1.8, marginTop: '0.5rem' }}>
-          In other words: {realRoutes.map((r) => `${r.src} supplies ${r.dst} with ${r.qty.toLocaleString()} units`).join(', ')}.
-        </p>
-      )}
-      {dummyNotes.length > 0 && (
-        <p style={{ fontSize: '0.85rem', color: 'var(--gray-600)', lineHeight: 1.7, marginTop: '0.5rem' }}>
-          Note: {dummyNotes.join('; ')} (the problem was not fully balanced, so some supply/demand is not used).
-        </p>
-      )}
-    </div>
-  )
-}
-
-/* ───────── Details / step-by-step view ─────────── */
 function DetailsView({ result }) {
   const initial   = result.initial_solution
   const optimized = result.optimized_solution
@@ -804,9 +536,15 @@ function DetailsView({ result }) {
   const finalAlloc = (optimized?.allocation || initial?.allocation || [])
   const finalCost = result.final_cost ?? optimized?.total_cost ?? initial?.total_cost
   const initialCost = initial?.total_cost
-
-  // pair each decision with its intermediate state (by step index)
   const states = initial?.intermediate_states || []
+  const decisions = initial?.decisions || []
+  const iterations = optimized?.iterations || []
+
+  const [showAll, setShowAll] = useState(false)
+  const [stepIdx, setStepIdx] = useState(0)
+  const totalSteps = decisions.length
+  const currentDecision = decisions[stepIdx]
+  const currentState = states[stepIdx]
 
   return (
     <div>
@@ -839,37 +577,69 @@ function DetailsView({ result }) {
         </p>
       </div>
 
-      {initial?.decisions?.length > 0 && (
+      {decisions.length > 0 && (
         <>
           <div className="section-divider">Step-by-step solution ({method})</div>
-          {initial.decisions.map((d, i) => {
+          <div className="card" style={{ marginBottom: '0.75rem', padding: '0.85rem 1rem' }}>
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+              <strong style={{ fontSize: '0.9rem' }}>Progress:</strong>
+              <span style={{ color: 'var(--text-secondary)', fontSize: '0.88rem' }}>{totalSteps} allocation step(s){iterations.length ? ` + ${iterations.length} improvement iteration(s)` : ''}</span>
+              <span style={{ flex: 1 }} />
+              <button className="btn btn-secondary btn-sm" onClick={() => setShowAll(v => !v)}>{showAll ? 'Collapse all steps' : 'Expand all steps'}</button>
+            </div>
+            <div style={{ marginTop: '0.6rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+              <button className="btn btn-secondary btn-sm" disabled={stepIdx <= 0} onClick={() => setStepIdx(i => Math.max(0, i - 1))}>Previous</button>
+              <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Step {stepIdx + 1} of {totalSteps}</span>
+              <button className="btn btn-secondary btn-sm" disabled={stepIdx >= totalSteps - 1} onClick={() => setStepIdx(i => Math.min(totalSteps - 1, i + 1))}>Next</button>
+              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>(Use Previous/Next to focus one step, or Expand all to read like a full worked example.)</span>
+            </div>
+          </div>
+
+          {decisions.map((d, i) => {
             const state = states[i]
             const unitCost = costs?.[d.row]?.[d.col]
             const lineCost = (unitCost != null && d.quantity != null) ? Number(unitCost) * Number(d.quantity) : null
             const totalSoFar = state?.total_cost_so_far ?? d.total_cost_so_far
+            const isFocus = i === stepIdx
             return (
-              <div className="expander" key={i}>
-                <details>
+              <div className="expander" key={i} style={(!showAll && !isFocus) ? { opacity: 0.72 } : undefined}>
+                <details open={showAll || isFocus}>
                   <summary className="expander-header">
                     <span style={{ color: 'var(--brand-purple)', marginRight: '0.5rem' }}>Step {i + 1}</span>
                     Allocate {fmt(d.quantity)} units: {cellName(d.row, d.col)}
+                    {isFocus && !showAll ? <span style={{ marginLeft: '0.5rem', fontSize: '0.75rem', color: 'var(--brand-purple)' }}>(current)</span> : null}
                   </summary>
                   <div className="expander-body">
                     <p style={{ margin: '0 0 0.5rem', lineHeight: 1.8 }}>
                       <strong>Let's work on this step.</strong> We are considering route <strong>{cellName(d.row, d.col)}</strong>.
                       The unit cost on this route is <strong>{fmt(unitCost)}</strong> (from the cost table).
                     </p>
+
                     {isVogel && state && (state.row_penalties?.length > 0 || state.col_penalties?.length > 0) && (
-                      <p style={{ margin: '0 0 0.5rem', lineHeight: 1.8 }}>
-                        <strong>Penalty check (VAM):</strong> Row penalties: {(state.row_penalties || []).map((v, idx) => `${srcName(idx)} = ${fmt(v)}`).join(', ')}. Column penalties: {(state.col_penalties || []).map((v, idx) => `${dstName(idx)} = ${fmt(v)}`).join(', ')}. We pick the highest penalty, then choose the cheapest route in that row/column.
-                      </p>
+                      <div style={{ margin: '0 0 0.75rem' }}>
+                        <p style={{ margin: '0 0 0.35rem', lineHeight: 1.8 }}><strong>Penalty check (VAM):</strong> A penalty is the difference between the two smallest costs in a row/column. The highest penalty shows where a wrong choice would be most expensive.</p>
+                        <div className="table-wrap">
+                          <table className="data-table">
+                            <thead><tr><th>Row penalties</th>{namesR.map((n, idx) => <th key={idx}>{n}</th>)}</tr></thead>
+                            <tbody><tr><td>Penalty</td>{(state.row_penalties || []).map((v, idx) => <td key={idx}>{fmt(v)}</td>)}</tr></tbody>
+                          </table>
+                        </div>
+                        <div className="table-wrap" style={{ marginTop: '0.4rem' }}>
+                          <table className="data-table">
+                            <thead><tr><th>Column penalties</th>{namesC.map((n, idx) => <th key={idx}>{n}</th>)}</tr></thead>
+                            <tbody><tr><td>Penalty</td>{(state.col_penalties || []).map((v, idx) => <td key={idx}>{fmt(v)}</td>)}</tr></tbody>
+                          </table>
+                        </div>
+                        <p style={{ margin: '0.35rem 0 0', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>We pick the highest penalty, then choose the cheapest available route in that row/column.</p>
+                      </div>
                     )}
+
                     <p style={{ margin: '0 0 0.5rem', lineHeight: 1.8 }}>
-                      <strong>How much can we allocate?</strong> We take the smaller of what is left: available supply and available demand.
-                      So, allocation = min(supply left, demand left) = <strong>{fmt(d.quantity)}</strong> units.
+                      <strong>How much can we allocate?</strong> We take the smaller of what is left (available supply and available demand).
+                      So, allocation = min(available supply, available demand) = <strong>{fmt(d.quantity)}</strong> units.
                     </p>
                     <p style={{ margin: '0 0 0.5rem', lineHeight: 1.8 }}>
-                      <strong>Cost calculation for this route:</strong> {fmt(d.quantity)} × {fmt(unitCost)} = <strong>{fmt(lineCost)}</strong>.
+                      <strong>Cost calculation for this route:</strong> {fmt(d.quantity)} ? {fmt(unitCost)} = <strong>{fmt(lineCost)}</strong>.
                     </p>
                     <p style={{ margin: '0 0 0.5rem', lineHeight: 1.8 }}>
                       <strong>Why this decision (from solver trace):</strong> {d.explanation}
@@ -877,6 +647,7 @@ function DetailsView({ result }) {
                     <p style={{ margin: '0 0 0.5rem', lineHeight: 1.8 }}>
                       <strong>What changes now?</strong> We reduce supply of {srcName(d.row)} and demand of {dstName(d.col)} by {fmt(d.quantity)}. Running total cost so far = <strong>{fmt(totalSoFar)}</strong>.
                     </p>
+
                     {state && (
                       <>
                         <p style={{ margin: '0.5rem 0 0.25rem', fontWeight: 700, fontSize: '0.85rem' }}>Table after Step {state.step} (current allocations)</p>
@@ -901,13 +672,13 @@ function DetailsView({ result }) {
       <div className="card" style={{ margin: '1rem 0' }}>
         <div className="card-title">Initial feasible solution (total cost)</div>
         <p style={{ marginTop: 0, lineHeight: 1.8 }}>
-          Now let's add up the cost of every allocated route. Total cost = sum of (allocated units × unit cost) for all allocated routes.
+          Now let's add up the cost of every allocated route. Total cost = sum of (allocated units ? unit cost) for all allocated routes.
         </p>
         <div className="table-wrap">
           <table className="data-table">
             <thead><tr><th>Route</th><th>Units</th><th>Unit cost</th><th>Route cost</th></tr></thead>
             <tbody>
-              {(initial?.decisions || []).map((d, i) => {
+              {decisions.map((d, i) => {
                 const unitCost = costs?.[d.row]?.[d.col]
                 const lineCost = (unitCost != null && d.quantity != null) ? Number(unitCost) * Number(d.quantity) : null
                 return (
@@ -925,7 +696,7 @@ function DetailsView({ result }) {
         <p style={{ marginTop: '0.6rem', fontWeight: 700 }}>Initial total transportation cost = {fmt(initialCost)}</p>
       </div>
 
-      {optimized?.iterations?.length > 0 && (
+      {iterations.length > 0 && (
         <>
           <div className="section-divider">Improvement check (Stepping Stone Method)</div>
           <div className="card card-blue" style={{ marginBottom: '1rem' }}>
@@ -934,27 +705,82 @@ function DetailsView({ result }) {
               The initial solution is feasible (it satisfies supply and demand), but it may not be the cheapest. The Stepping Stone Method checks unused routes: for each unused route we trace a closed loop, assign + and - signs alternately, and compute an improvement index. A negative index means we can reduce total cost by shifting units along that loop.
             </p>
           </div>
-          {optimized.iterations.map((it) => (
+          {iterations.map((it) => (
             <div className="expander" key={it.iteration}>
-              <details>
+              <details open={showAll}>
                 <summary className="expander-header">
                   <span style={{ color: 'var(--brand-blue)', marginRight: '0.5rem' }}>Iteration {it.iteration}</span>
-                  Cost: {fmt(it.old_cost)} → <strong style={{ color: 'var(--brand-green)' }}>{fmt(it.new_cost)}</strong>
+                  Cost: {fmt(it.old_cost)} ? <strong style={{ color: 'var(--brand-green)' }}>{fmt(it.new_cost)}</strong>
                 </summary>
                 <div className="expander-body">
+                  {it.all_candidates_summary?.length > 0 && (
+                    <div style={{ marginBottom: '0.75rem' }}>
+                      <p style={{ margin: '0 0 0.35rem', fontWeight: 700 }}>Unused routes checked (from solver trace)</p>
+                      <div className="table-wrap">
+                        <table className="data-table">
+                          <thead><tr><th>Route</th><th>Improvement index (?)</th><th>Selected?</th><th>What it means</th></tr></thead>
+                          <tbody>
+                            {it.all_candidates_summary.map((c, idx) => (
+                              <tr key={idx}>
+                                <td>{Array.isArray(c.cell) ? cellName((c.cell[0]||1)-1, (c.cell[1]||1)-1) : cellName(c.row, c.col)}</td>
+                                <td style={{ color: Number(c.improvement_index) < 0 ? 'var(--danger)' : 'inherit', fontWeight: 700 }}>{fmt(c.improvement_index)}</td>
+                                <td>{c.selected ? 'Yes' : 'No'}</td>
+                                <td style={{ fontSize: '0.8rem' }}>{c.explanation || c.loop_display || ''}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
                   {it.best_candidate && (
                     <div className="card card-blue" style={{ marginBottom: '0.75rem', padding: '0.875rem' }}>
-                      <p style={{ margin: '0 0 0.35rem' }}><strong>Entering route:</strong> {cellName(it.best_candidate.row, it.best_candidate.col)} | <strong>Improvement index (Δ):</strong> {fmt(it.best_candidate.improvement_index)} | <strong>Adjustment (θ):</strong> {fmt(it.adjustment_quantity)}</p>
-                      <p style={{ margin: '0 0 0.35rem', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.82rem' }}>Closed loop: {it.best_candidate.loop.map(([r,c]) => cellName(r,c)).join(' -> ')}</p>
+                      <p style={{ margin: '0 0 0.35rem' }}><strong>Entering route:</strong> {cellName(it.best_candidate.row, it.best_candidate.col)} | <strong>Improvement index (?):</strong> {fmt(it.best_candidate.improvement_index)} | <strong>Adjustment (?):</strong> {fmt(it.adjustment_quantity)}</p>
+                      <p style={{ margin: '0 0 0.35rem', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.82rem' }}>Closed loop: {it.best_candidate.loop.map(([r,c]) => cellName(r,c)).join(' ? ')}</p>
                       <p style={{ margin: 0, fontFamily: 'JetBrains Mono, monospace', fontSize: '0.82rem' }}>Signs (+ add / - subtract): {it.best_candidate.signs.join(' ')}</p>
                     </div>
                   )}
+
                   <p style={{ margin: '0 0 0.35rem', lineHeight: 1.8 }}><strong>Lecturer's explanation:</strong> {it.explanation}</p>
                   <p style={{ margin: '0 0 0.5rem', lineHeight: 1.8 }}><strong>Result of this iteration:</strong> We move {fmt(it.adjustment_quantity)} units along the loop. Total cost changes from {fmt(it.old_cost)} to {fmt(it.new_cost)} (change {fmt(it.new_cost - it.old_cost)}). Because the improvement index was negative, this reduces the total cost.</p>
+
+                  {it.old_allocation && (
+                    <>
+                      <p style={{ margin: '0.5rem 0 0.25rem', fontWeight: 700, fontSize: '0.85rem' }}>Allocation before iteration {it.iteration}</p>
+                      <DataTable columns={colHeader.slice(0,-1)} rows={it.old_allocation.map((row, r) => [srcName(r), ...row.map(Number)])} highlightZeros />
+                    </>
+                  )}
+                  {it.new_allocation && (
+                    <>
+                      <p style={{ margin: '0.75rem 0 0.25rem', fontWeight: 700, fontSize: '0.85rem' }}>Allocation after iteration {it.iteration}</p>
+                      <DataTable columns={colHeader.slice(0,-1)} rows={it.new_allocation.map((row, r) => [srcName(r), ...row.map(Number)])} highlightZeros />
+                    </>
+                  )}
+                  {it.degeneracy_after && <p style={{ marginTop: '0.5rem', fontSize: '0.84rem', color: 'var(--text-secondary)' }}><strong>Note:</strong> Degeneracy was detected after this iteration (solver trace).</p>}
                 </div>
               </details>
             </div>
           ))}
+
+          {optimized?.final_improvement_indices && Object.keys(optimized.final_improvement_indices).length > 0 && (
+            <div className="card" style={{ marginBottom: '1rem' }}>
+              <div className="card-title">Final optimality check (improvement indices)</div>
+              <p style={{ marginTop: 0, lineHeight: 1.8 }}>After the final improvement, the unused routes have these improvement indices. If none are negative, the solution is optimal.</p>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead><tr><th>Route</th><th>Improvement index</th></tr></thead>
+                  <tbody>
+                    {Object.entries(optimized.final_improvement_indices).map(([k,v]) => {
+                      const m = String(k).match(/(\d+)\s*,\s*(\d+)/)
+                      const label = m ? cellName(Number(m[1]), Number(m[2])) : k
+                      return <tr key={k}><td>{label}</td><td style={{ fontWeight: 700, color: Number(v) < 0 ? 'var(--danger)' : 'var(--brand-green)' }}>{fmt(v)}</td></tr>
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </>
       )}
 
@@ -983,7 +809,7 @@ function DetailsView({ result }) {
           <li>Always check whether total supply equals total demand before solving; balance with a dummy if needed.</li>
           <li>For NWC, start at the top-left cell. For Least Cost, pick the cheapest eligible cell. For VAM, use penalties (difference between two smallest costs).</li>
           <li>Allocation at each step = min(remaining supply, remaining demand). Then update both.</li>
-          <li>Total cost = sum of (allocation × unit cost) for every allocated route.</li>
+          <li>Total cost = sum of (allocation ? unit cost) for every allocated route.</li>
           <li>Stepping Stone: a negative improvement index means the current solution can be improved; when no negative index remains, the solution is optimal (for the given costs).</li>
         </ul>
       </div>

@@ -37,8 +37,8 @@ export async function explainAssignmentLLM(payload) {
   return data
 }
 
-export async function chatWithExplainer(payload) {
-  const { data } = await api.post('/llm/chat', payload)
+export async function chatWithExplainer(payload, options = {}) {
+  const { data } = await api.post('/llm/chat', payload, options)
   return data
 }
 

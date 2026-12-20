@@ -558,28 +558,38 @@ class ExplanationEngine:
             plan_text = "no real shipments were required"
         summary = (
             f"Recommended plan: {plan_text}. "
-            f"Based on the {vt_label} figures you provided, this plan gives the {dir_word} total {vt_label} of {final_cost:g}."
+            f"Based on the {vt_label} figures you provided, this plan gives a total {vt_label} of {final_cost:g}."
         )
         if optimized_applied and improvement > 1e-9:
-            summary += f" Compared with the initial plan ({init_cost:g}), this saves {improvement:g} ({pct:.1f}%)."
+            summary += f" Compared with the starting plan ({init_cost:g}), this saves {improvement:g} ({pct:.1f}%)."
+        elif optimized_applied and getattr(optimized, "is_optimal", False):
+            summary += " The starting plan was already the best option, so no further improvement was needed."
         elif optimized_applied:
-            summary += " The initial plan was already the best option, so no further improvement was needed."
+            summary += " The lowest total was not confirmed by the improvement check."
+        else:
+            summary += " No improvement check was run."
 
-        # Why this plan
+        # Why this plan — management language only; algorithm names belong in
+        # the Steps tab, not in the business report.
         reasons = []
         reasons.append(
-            f"The plan was built using {algo_name} and checked against your supply and demand limits so every allocation is feasible."
+            "The plan was checked against your supply and demand limits so every allocation meets the stated requirements."
         )
         if optimized_applied:
             if improvement > 1e-9:
                 reasons.append(
-                    f"The system tested unused routes for possible {vt_label} savings using the Stepping Stone check and applied an improving adjustment, reducing the total from {init_cost:g} to {final_cost:g}."
+                    f"The system compared alternative distributions and applied an improving adjustment, reducing the total from {init_cost:g} to {final_cost:g}."
                 )
-            reasons.append(
-                "A final Stepping Stone check found no remaining route change that would improve the total, which confirms this plan is the best among feasible options for the data provided."
-            )
+            if getattr(optimized, "is_optimal", False):
+                reasons.append(
+                    "A final comparison of alternative distributions found no lower total, which confirms this plan is the best among the options checked."
+                )
+            else:
+                reasons.append(
+                    "A final comparison did not confirm that this is the lowest-total arrangement for the figures provided."
+                )
         else:
-            reasons.append("No further improvement check was run; the result shown is the initial feasible plan produced by the selected method.")
+            reasons.append("No improvement check was run; the result shown is the starting plan produced from the figures provided.")
         if dummy_allocs:
             reasons.append("Some rows/columns were added only to balance supply and demand; they are shown separately and do not represent real shipments.")
 
@@ -602,7 +612,8 @@ class ExplanationEngine:
 
         # Key findings / business meaning
         key_findings = [
-            f"Recommended total {vt_label}: {final_cost:g} ({dir_word} among feasible options checked).",
+            f"Recommended total {vt_label}: {final_cost:g}"
+            + (f" ({dir_word} among the options checked)." if optimized_applied and getattr(optimized, "is_optimal", False) else " (lowest total not confirmed)."),
             f"Initial plan total: {init_cost:g}" + (f"; improvement: {improvement:g} ({pct:.1f}%)." if optimized_applied and improvement > 1e-9 else ("; no cheaper/better adjustment found." if optimized_applied else ".")),
             f"Supply total: {supply_total:g}; demand total: {demand_total:g}.",
         ]
@@ -621,7 +632,7 @@ class ExplanationEngine:
         if not verification.get("passed", True):
             limitations.append("Verification reported an issue; review the result before acting on it.")
         if not optimized_applied:
-            limitations.append("Stepping Stone optimization was not run, so optimality was not verified by an improvement check.")
+            limitations.append("An improvement check was not completed, so the lowest total was not verified.")
 
         return {
             "headline": f"Lowest-total-{vt_label} distribution plan" if direction == "minimise" else f"Highest-total-{vt_label} distribution plan",
@@ -691,16 +702,23 @@ class ExplanationEngine:
         dir_word = "lowest" if direction == "minimise" else "highest"
 
         total = float(getattr(result, "total_cost", 0) or 0)
-        pair_bits = [f"{a['worker']} ? {a['task']}" + (f" ({a['cost']:g})" if a['cost'] is not None else "") for a in real]
+        pair_bits = [f"{a['worker']} assigned to {a['task']}" + (f" ({a['cost']:g})" if a['cost'] is not None else "") for a in real]
         summary = (
-            f"Recommended assignment: {', '.join(pair_bits) if pair_bits else 'none'}. "
-            f"This gives the {dir_word} total {vt_label} of {total:g}, based on the figures you provided."
+            f"Recommended assignment: {', '.join(pair_bits) if pair_bits else 'no real assignments'}. "
+            f"This gives a total {vt_label} of {total:g}, based on the figures you provided."
         )
+        if not getattr(result, "is_optimal", True):
+            summary += " The lowest total was not confirmed by the improvement check."
 
         reasons = [
             "Each person/resource is matched to exactly one task, and each task is given to exactly one person/resource (a one-to-one assignment).",
-            "The Hungarian Method checked the cost table systematically and adjusted it until a complete set of zero-cost matches was possible, which guarantees the {dir_word} total {vt_label} for this data.".format(dir_word=dir_word, vt_label=vt_label),
         ]
+        if getattr(result, "is_optimal", True):
+            reasons.append(
+                "The available pairings were compared, and no {dir_word} total {vt_label} was found for the figures provided.".format(dir_word=dir_word, vt_label=vt_label)
+            )
+        else:
+            reasons.append("The lowest-total check was not completed, so this arrangement is not confirmed as the best available.")
         if dummy:
             reasons.append("A dummy row/column was added only to balance the table; dummy assignments are not real work assignments.")
 
@@ -711,7 +729,7 @@ class ExplanationEngine:
             else:
                 meaning.append(f"Assign {a['worker']} to {a['task']}.")
         if dummy:
-            meaning.append("Dummy assignments (no real task/resource): " + ", ".join(f"{a['worker']} ? {a['task']}" for a in dummy) + ".")
+            meaning.append("Dummy assignments (no real task/resource): " + ", ".join(f"{a['worker']} assigned to {a['task']}" for a in dummy) + ".")
 
         limitations = [
             f"This recommendation is based only on the {vt_label} values you entered.",
@@ -722,7 +740,8 @@ class ExplanationEngine:
             limitations.append("Verification reported an issue; review the result before acting on it.")
 
         key_findings = [
-            f"Recommended total {vt_label}: {total:g} ({dir_word} for this assignment).",
+            f"Recommended total {vt_label}: {total:g}"
+            + (f" ({dir_word} for this assignment)." if getattr(result, "is_optimal", True) else " (lowest total not confirmed)."),
             f"Number of real assignments: {len(real)}.",
             "All assignments are one-to-one (each resource to one task, each task to one resource)." if not dummy else "Dummy row/column was used only for balancing; real assignments remain one-to-one.",
         ]

@@ -1,3 +1,5 @@
+import re
+
 from xai.explanation_engine import ExplanationEngine
 from engine.transportation.solver import TransportationSolver
 from engine.transportation.models import TransportationMethod
@@ -81,3 +83,66 @@ def test_balancing_explanation_included():
     bal_exps = [e for e in explanation.explanations
                 if "dummy" in (e.detailed or "").lower() or "balance" in (e.detailed or "").lower()]
     assert len(bal_exps) > 0
+
+
+INTERNAL_TERMS = re.compile(
+    r"north-west|least cost|vogel|stepping stone|hungarian|objective function|"
+    r"reduced cost|opportunity cost|independent zeros|row reduction|column reduction",
+    re.I,
+)
+
+
+def _report_text(report):
+    parts = []
+    for key in ("executive_summary", "headline"):
+        parts.append(str(report.get(key, "")))
+    for key in ("key_findings", "reasons", "practical_meaning", "limitations"):
+        parts.extend(str(item) for item in (report.get(key) or []))
+    return " ".join(parts)
+
+
+def test_business_report_avoids_algorithm_terminology():
+    """Management report text must not expose solver procedure names."""
+    tp = TransportationSolver().solve(
+        cost_matrix=[[8, 6, 10], [9, 12, 13]],
+        supply=[20, 30],
+        demand=[10, 25, 15],
+        source_names=["Warehouse A", "Warehouse B"],
+        dest_names=["Market X", "Market Y", "Market Z"],
+        method=TransportationMethod.VOGEL,
+    )
+    tp_report = ExplanationEngine().generate_transportation_explanation(tp).business_report
+    assert not INTERNAL_TERMS.search(_report_text(tp_report))
+
+    tp_no_opt = TransportationSolver().solve(
+        cost_matrix=[[8, 6], [9, 12]],
+        supply=[20, 30],
+        demand=[25, 25],
+        method=TransportationMethod.LEAST_COST,
+        optimize=False,
+    )
+    no_opt_report = ExplanationEngine().generate_transportation_explanation(tp_no_opt).business_report
+    assert not INTERNAL_TERMS.search(_report_text(no_opt_report))
+
+    ap = AssignmentSolver().solve(cost_matrix=[[4, 1, 3], [2, 0, 5], [3, 2, 2]])
+    ap_report = ExplanationEngine().generate_assignment_explanation(ap).business_report
+    assert not INTERNAL_TERMS.search(_report_text(ap_report))
+
+
+def test_business_report_totals_match_original_costs():
+    """Recommended plans must reconcile with the solver's reported total."""
+    tp = TransportationSolver().solve(
+        cost_matrix=[[8, 6, 10], [9, 12, 13]],
+        supply=[20, 30],
+        demand=[10, 25, 15],
+        method=TransportationMethod.VOGEL,
+    )
+    tp_report = ExplanationEngine().generate_transportation_explanation(tp).business_report
+    assert abs(sum(row["line_cost"] for row in tp_report["recommended_plan"])
+               - tp_report["final_total"]) < 1e-6
+
+    ap = AssignmentSolver().solve(cost_matrix=[[4, 1, 3], [2, 0, 5], [3, 2, 2]])
+    ap_report = ExplanationEngine().generate_assignment_explanation(ap).business_report
+    assert abs(sum(row["cost"] for row in ap_report["recommended_plan"])
+               - ap_report["final_total"]) < 1e-6
+

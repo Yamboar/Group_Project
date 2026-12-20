@@ -1,10 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  explainAssignmentLLM,
-  explainTransportationLLM,
-  chatWithExplainer,
-  getLLMStatus,
-} from '../api/client.js'
+import { chatWithExplainer, getLLMStatus } from '../api/client.js'
 
 function fmt(v) {
   const n = Number(v)
@@ -12,7 +7,22 @@ function fmt(v) {
   return n.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })
 }
 
-function BusinessReport({ report, problemType }) {
+function errorMessage(err) {
+  if (err?.code === 'ECONNABORTED') {
+    return 'The AI chatbot took too long to respond. Please try again.'
+  }
+  const status = err?.response?.status
+  if (status === 429) {
+    return 'The AI provider is rate limited right now. Please wait a moment and try again.'
+  }
+  const detail = err?.response?.data?.detail
+  if (typeof detail === 'string') return detail
+  if (detail && typeof detail === 'object' && detail.message) return detail.message
+  if (status) return `The AI chatbot could not be reached (HTTP ${status}). Please try again.`
+  return 'The AI chatbot could not be reached. Please try again.'
+}
+
+function BusinessReport({ report, problemType, onOpenSteps }) {
   if (!report) return null
   const isTP = problemType !== 'Assignment'
   const plan = report.recommended_plan || []
@@ -106,111 +116,50 @@ function BusinessReport({ report, problemType }) {
   )
 }
 
-function ExplanationColumn({ title, icon, explanation, accent, emptyText }) {
-  if (!explanation) {
-    return (
-      <div className="card" style={{ minHeight: 160 }}>
-        <div className="card-title">{icon} {title}</div>
-        <p className="text-muted" style={{ margin: 0 }}>{emptyText}</p>
-      </div>
-    )
-  }
-
-  return (
-    <div className="card" style={{ minHeight: 160, borderTop: `3px solid ${accent}` }}>
-      <div className="card-title">{icon} {title}</div>
-      <p style={{ marginTop: 0, lineHeight: 1.7 }}>{explanation.summary}</p>
-
-      {explanation.key_decisions?.length > 0 && (
-        <>
-          <div className="form-label" style={{ marginTop: '0.75rem' }}>Key decisions</div>
-          <ul style={{ margin: '0.25rem 0 0.75rem 1.1rem', padding: 0 }}>
-            {explanation.key_decisions.map((d, i) => (
-              <li key={i} style={{ marginBottom: '0.35rem' }}>{d}</li>
-            ))}
-          </ul>
-        </>
-      )}
-
-      {explanation.optimality_reason && (
-        <>
-          <div className="form-label">Optimality</div>
-          <p style={{ margin: '0.25rem 0 0', lineHeight: 1.7 }}>{explanation.optimality_reason}</p>
-        </>
-      )}
-
-      <div style={{ marginTop: '0.75rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-        <span className={`badge ${explanation.engine === 'llm' ? 'badge-green' : 'badge-orange'}`}>
-          {explanation.engine === 'llm' ? 'LLM-generated' : 'Rule-based fallback'}
-        </span>
-        {explanation.grounding && (
-          <span
-            className={`badge ${explanation.grounding.passed ? 'badge-green' : 'badge-orange'}`}
-            title={explanation.grounding.passed
-              ? 'All numbers in the generated text were found in the solver trace, including the final cost.'
-              : (explanation.grounding.missing_final_cost
-                ? `The generated text does not state the solver's final cost (${explanation.grounding.expected_final_cost}).`
-                : `Numbers not found in trace: ${(explanation.grounding.ungrounded_numbers || []).join(', ')}`)}
-          >
-            {explanation.grounding.passed ? 'Grounded' : 'Check grounding'}
-          </span>
-        )}
-      </div>
-      {explanation.engine !== 'llm' && explanation.engine_note && (
-        <p className="text-muted" style={{ marginTop: '0.5rem', marginBottom: 0, fontSize: '0.8rem' }}>
-          {explanation.engine_note === 'rate_limited'
-            ? 'The AI provider rate limit was reached. Showing the verified explanation.'
-            : (explanation.engine_note === 'invalid_response'
-              ? 'The AI response could not be parsed. Showing the verified explanation.'
-              : `The AI explainer was unavailable (${explanation.engine_note}). Showing the verified explanation.`)}
-        </p>
-      )}
-    </div>
-  )
-}
-
-function AITab({ problemType, payload, result, verifiedExplanation, aiExplanation, onAiExplanation, onOpenSteps }) {
+function AITab({ problemType, result, verifiedExplanation, onOpenSteps }) {
   const [status, setStatus] = useState(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
   const [messages, setMessages] = useState([])
   const [chatInput, setChatInput] = useState('')
   const [chatLoading, setChatLoading] = useState(false)
+  const [chatError, setChatError] = useState('')
   const chatEndRef = useRef(null)
 
-  useEffect(() => { getLLMStatus().then(setStatus).catch(() => setStatus(null)) }, [])
-  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages, chatLoading])
+  useEffect(() => {
+    getLLMStatus().then(setStatus).catch(() => setStatus(null))
+  }, [])
+
+  // A new solve is a new problem instance: do not keep chat history from a
+  // previous solution.
+  useEffect(() => {
+    setMessages([])
+    setChatInput('')
+    setChatError('')
+  }, [result])
 
   useEffect(() => {
-    if (!result || !payload || aiExplanation) return
-    let cancelled = false
-    setLoading(true)
-    setError('')
-    const request = problemType === 'Assignment' ? explainAssignmentLLM(payload) : explainTransportationLLM(payload)
-    request
-      .then((data) => { if (!cancelled) onAiExplanation?.(data) })
-      .catch((err) => {
-        if (cancelled) return
-        const detail = err.response?.data?.detail
-        setError(typeof detail === 'string' ? detail : 'The AI explanation could not be generated. The business report above is still available.')
-      })
-      .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
-  }, [problemType, payload, result, aiExplanation, onAiExplanation])
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages, chatLoading])
 
   const sendChat = async () => {
     const text = chatInput.trim()
     if (!text || !result || chatLoading) return
+
     const next = [...messages, { role: 'user', content: text }]
     setMessages(next)
     setChatInput('')
     setChatLoading(true)
+    setChatError('')
+
     try {
-      const data = await chatWithExplainer({ problem_type: problemType, solution: result, messages: next })
-      setMessages([...next, { role: 'assistant', content: data.reply }])
+      const data = await chatWithExplainer(
+        { problem_type: problemType, solution: result, messages: next },
+        { timeout: 60000 },
+      )
+      setMessages([...next, { role: 'assistant', content: data.reply || 'No response was returned.' }])
     } catch (err) {
-      const detail = err.response?.data?.detail
-      setMessages([...next, { role: 'assistant', content: typeof detail === 'string' ? detail : 'The AI explainer could not be reached.' }])
+      const message = errorMessage(err)
+      setChatError(message)
+      setMessages([...next, { role: 'assistant', content: message }])
     } finally {
       setChatLoading(false)
     }
@@ -221,7 +170,7 @@ function AITab({ problemType, payload, result, verifiedExplanation, aiExplanatio
   return (
     <div>
       <div className="section-divider">Business explanation (from the actual result)</div>
-      <BusinessReport report={report} problemType={problemType} />
+      <BusinessReport report={report} problemType={problemType} onOpenSteps={onOpenSteps} />
 
       {!report && verifiedExplanation && (
         <div className="card" style={{ marginBottom: '1rem' }}>
@@ -230,61 +179,38 @@ function AITab({ problemType, payload, result, verifiedExplanation, aiExplanatio
         </div>
       )}
 
-      <div className="section-divider">AI assistant (optional, grounded on the solver trace)</div>
+      <div className="section-divider">AI chatbot (grounded on the verified solver trace)</div>
       {status && (
         <div className={`alert ${status.enabled ? 'alert-info' : 'alert-warning'}`} style={{ marginBottom: '1rem' }}>
           <span className="alert-icon">{status.enabled ? 'AI' : 'i'}</span>
           <span>
             {status.enabled
-              ? `AI explanations enabled (${status.provider} · ${status.model}). Generated strictly from the verified solver trace.`
-              : 'The AI explainer is not configured. The business report above is fully available without it. Set LLM_API_KEY (or run Ollama) to enable AI wording and chat.'}
+              ? `AI chatbot enabled (${status.provider} · ${status.model}). Ask questions about this solved problem; answers are checked against the solver result.`
+              : 'The AI chatbot is not configured. The business report above is fully available without it. Set LLM_API_KEY (or run Ollama) to enable the chatbot.'}
           </span>
         </div>
       )}
 
-      {error && (
+      {chatError && (
         <div className="alert alert-warning" style={{ marginBottom: '1rem' }}>
           <span className="alert-icon">!</span>
-          <span>{error}</span>
+          <span>{chatError}</span>
         </div>
       )}
 
-      <div className="grid-2">
-        <ExplanationColumn
-          title="Verified (rule-based)"
-          icon="OK"
-          accent="#22c55e"
-          explanation={verifiedExplanation}
-          emptyText="Re-solve the problem to regenerate the verified explanation."
-        />
-        <ExplanationColumn
-          title="AI (LLM)"
-          icon="AI"
-          accent="#6366f1"
-          explanation={loading ? null : aiExplanation}
-          emptyText={loading ? 'Generating an explanation from the solver trace...' : 'No AI explanation yet.'}
-        />
-      </div>
-
-      {loading && aiExplanation === null && (
-        <div className="loading-box" style={{ marginTop: '1rem' }}>
-          <span className="spinner spinner-dark" /> Asking the AI explainer...
-        </div>
-      )}
-
-      <div className="card" style={{ marginTop: '1rem' }}>
+      <div className="card">
         <div className="card-title">Ask about this solution</div>
         {!result ? (
           <p className="text-muted" style={{ margin: 0 }}>
-            Solve a problem first, then ask follow-up questions grounded on its verified trace.
+            Solve a problem first, then ask follow-up questions grounded on its verified result.
           </p>
         ) : (
           <>
-            <div style={{ maxHeight: 320, overflowY: 'auto', border: '1px solid var(--border, #e5e7eb)', borderRadius: 8, padding: '0.75rem', marginBottom: '0.75rem' }}>
+            <div style={{ maxHeight: 360, overflowY: 'auto', border: '1px solid var(--border, #e5e7eb)', borderRadius: 8, padding: '0.75rem', marginBottom: '0.75rem' }}>
               {messages.length === 0 && (
                 <p className="text-muted" style={{ margin: 0 }}>
-                  Ask things like: "Why is this solution optimal?", "Why was that {problemType === 'Assignment' ? 'assignment' : 'route'} chosen?",
-                  "What does degeneracy mean here?", or "What if demand increased?"
+                  Ask things like: “Why is this solution optimal?”, “Why was this {problemType === 'Assignment' ? 'assignment' : 'route'} chosen?”,
+                  “What does the total cost mean?”, or “What would happen if demand increased?”
                 </p>
               )}
               {messages.map((m, i) => (
@@ -294,19 +220,21 @@ function AITab({ problemType, payload, result, verifiedExplanation, aiExplanatio
                   </div>
                 </div>
               ))}
-              {chatLoading && <p className="text-muted" style={{ margin: 0 }}>Thinking...</p>}
+              {chatLoading && <p className="text-muted" style={{ margin: 0 }}>Thinking…</p>}
               <div ref={chatEndRef} />
             </div>
             <div style={{ display: 'flex', gap: '0.5rem' }}>
               <input
                 className="form-control"
                 value={chatInput}
-                placeholder="Ask a follow-up question about this solution..."
+                placeholder="Ask a question about this solution..."
                 onChange={(e) => setChatInput(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat() } }}
-                disabled={chatLoading}
+                disabled={chatLoading || status?.enabled === false}
               />
-              <button className="btn btn-primary" onClick={sendChat} disabled={chatLoading || !chatInput.trim()}>Send</button>
+              <button className="btn btn-primary" onClick={sendChat} disabled={chatLoading || !chatInput.trim() || status?.enabled === false}>
+                Send
+              </button>
             </div>
           </>
         )}
