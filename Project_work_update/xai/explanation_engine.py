@@ -243,7 +243,7 @@ class ExplanationEngine:
         if initial:
             cost = (
                 initial.total_cost if hasattr(initial, "total_cost")
-                else initial.get("total_cost", "?")
+                else initial.get("total_cost", "—")
             )
             deg = (
                 initial.degeneracy_info.detected
@@ -273,7 +273,7 @@ class ExplanationEngine:
         if optimized:
             cost = (
                 optimized.total_cost if hasattr(optimized, "total_cost")
-                else optimized.get("total_cost", "?")
+                else optimized.get("total_cost", "—")
             )
             is_opt = (
                 optimized.is_optimal if hasattr(optimized, "is_optimal")
@@ -291,7 +291,7 @@ class ExplanationEngine:
             )
             iters = (
                 len(optimized.iterations) if hasattr(optimized, "iterations")
-                else "?"
+                else "—"
             )
             parts.append(
                 f"After {iters} Stepping Stone iteration(s): cost = {cost}."
@@ -326,7 +326,7 @@ class ExplanationEngine:
             if initial:
                 cost = (
                     initial.total_cost if hasattr(initial, "total_cost")
-                    else initial.get("total_cost", "?")
+                    else initial.get("total_cost", "—")
                 )
                 parts.append(f"No Stepping Stone optimization applied. Final cost = {cost}.")
 
@@ -427,7 +427,7 @@ class ExplanationEngine:
         )
         cost = (
             result.total_cost if hasattr(result, "total_cost")
-            else result.get("total_cost", "?")
+            else result.get("total_cost", "—")
         )
         parts.append(
             f"Hungarian Method solved a {ptype.lower()} assignment problem. "
@@ -478,7 +478,7 @@ class ExplanationEngine:
         return " ".join(parts)
 
 
-    # ?? Business reports (deterministic, from actual solver results) ????????
+    # ── Business reports (deterministic, from actual solver results) ─────────
 
     def _transportation_business_report(self, data: Dict[str, Any], algo_name: str) -> Dict[str, Any]:
         initial = data.get("initial_solution")

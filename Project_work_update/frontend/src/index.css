@@ -1520,7 +1520,33 @@ table.data-table td.cell-restricted::after {
   color: var(--text-secondary);
 }
 
-/* ?? Decision rationale (explainability) ??????????? */
+/* ── Decision rationale (explainability) ───────────── */
+.event-log-list { display: flex; flex-direction: column; gap: 0.5rem; }
+.event-log-item .expander-header { gap: 0.6rem; }
+.event-log-index {
+  flex: 0 0 auto;
+  min-width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--brand-blue, #2563eb);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.event-log-title { flex: 1 1 auto; font-weight: 600; }
+.event-log-phase {
+  flex: 0 0 auto;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  background: var(--bg-soft, #f3f4f6);
+  color: var(--text-secondary, #6b7280);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
 .decision-list { display: flex; flex-direction: column; gap: 0.75rem; }
 .decision-card {
   border: 1px solid var(--border);

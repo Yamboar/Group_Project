@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import DataTable from '../components/DataTable.jsx'
+import EventLog from '../components/EventLog.jsx'
 import {
   getTransportationHistory,
   getAssignmentHistory,
@@ -380,21 +381,14 @@ function TransportDetail({ data }) {
               sourceNames={srcNames}
               destNames={dstNames}
             />
-            {s.events?.length > 0 && (
-              <details className="expander" style={{ marginTop: '0.75rem' }}>
-                <summary className="expander-header">
-                  Solution events ({s.events.length})
-                </summary>
-                <ul style={{ paddingLeft: '1.25rem', fontSize: '0.85rem' }}>
-                  {s.events.map((e, i) => (
-                    <li key={i} style={{ marginBottom: '0.3rem' }}>
-                      <strong>{e.operation || 'event'}:</strong>{' '}
-                      {e.explanation || e.concise || e.detailed || ''}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
+            <div style={{ marginTop: '0.75rem' }}>
+              <EventLog
+                events={s.events}
+                problemType="Transportation"
+                rowNames={srcNames}
+                colNames={dstNames}
+              />
+            </div>
           </div>
         ))
       )}
@@ -490,6 +484,14 @@ function AssignmentDetail({ data }) {
                 </ul>
               </details>
             )}
+            <div style={{ marginTop: '0.75rem' }}>
+              <EventLog
+                events={s.events}
+                problemType="Assignment"
+                rowNames={rowNames}
+                colNames={colNames}
+              />
+            </div>
           </div>
         ))
       )}

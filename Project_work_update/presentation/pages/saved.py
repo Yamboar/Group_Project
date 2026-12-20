@@ -25,7 +25,7 @@ def render():
                 st.info("No saved transportation problems.")
             else:
                 for p in problems:
-                    with st.expander(f"Problem #{p['id']} - {p['num_sources']}x{p['num_destinations']} - {p['created_at']}"):
+                    with st.expander(f"Problem #{p['id']} - {p['num_sources']}×{p['num_destinations']} - {p['created_at']}"):
                         st.json(p)
         except Exception as e:
             st.error(f"Could not load transportation history: {e}")

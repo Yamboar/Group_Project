@@ -221,14 +221,14 @@ def solve_vogel(
         "total_cell_cost": None,
         "concise": "Starting Vogel's Approximation Method.",
         "detailed": (
-            f"Starting Vogel's Approximation Method on a {num_sources}x{num_dests} "
+            f"Starting Vogel's Approximation Method on a {num_sources}×{num_dests} "
             "balanced transportation table. "
             "At each step, row and column penalties (difference between the two cheapest "
             "available costs) are computed. The row or column with the highest penalty is "
             "selected and the cheapest available cell within it is allocated."
         ),
         "technical": (
-            f"Initializing VAM on {num_sources}x{num_dests} BTP. "
+            f"Initializing VAM on {num_sources}×{num_dests} BTP. "
             "Penalty_i = min2(c_ij for available j) - min1(c_ij). "
             "Select max penalty; allocate to argmin_j c_{{best_i,j}}."
         ),

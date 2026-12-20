@@ -47,7 +47,7 @@ def _render_input_tab():
     st.markdown("---")
     if num_rows != num_cols:
         st.warning(
-            f"Rectangular matrix ({num_rows}x{num_cols}): dummy {'rows' if num_rows < num_cols else 'columns'} "
+            f"Rectangular matrix ({num_rows}×{num_cols}): dummy {'rows' if num_rows < num_cols else 'columns'} "
             f"will be added automatically."
         )
 
@@ -109,7 +109,7 @@ def _render_solution_tab():
                 continue
             label = f"{a['row_name']} → {a['col_name']}  (cost {a['original_cost']:.2f})"
             with st.expander(label):
-                reduced_cost = a.get("reduced_cost", "?")
+                reduced_cost = a.get("reduced_cost", "—")
                 st.markdown(
                     f"- **Original cost:** {a['original_cost']:.2f}\n"
                     f"- **Value in final reduced matrix:** {reduced_cost:.2f}\n"

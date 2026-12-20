@@ -4,6 +4,7 @@ import DataTable from '../components/DataTable.jsx'
 import ObjectiveSelector from '../components/ObjectiveSelector.jsx'
 import AITab from '../components/AITab.jsx'
 import SolutionReport from '../components/SolutionReport.jsx'
+import EventLog from '../components/EventLog.jsx'
 import { solveAssignment, explainAssignment } from '../api/client.js'
 
 const fmt = (v) =>
@@ -201,7 +202,7 @@ function Assignment() {
           { id: 'input',    label: '1 · Input',   icon: '📝' },
           { id: 'solution', label: '2 · Solution', icon: '✅' },
           { id: 'details',  label: '3 · Steps',    icon: '🔍' },
-          { id: 'ai',       label: '4 ? Explanations', icon: '🤖' },
+          { id: 'ai',       label: '4 · Explanations', icon: '🤖' },
         ].map((t) => (
           <button
             key={t.id}
@@ -583,7 +584,7 @@ function DetailsView({ result }) {
       <div className="card card-green" style={{ marginBottom: '1rem' }}>
         <div className="card-title">Final result</div>
         <p style={{ marginTop: 0, lineHeight: 1.8 }}>
-          The best one-to-one assignment is: <strong>{assignments.map(a => `${a.row_name} ? ${a.col_name} (${fmt(a.original_cost)})`).join(', ') || 'See assignment table above'}</strong>.
+          The best one-to-one assignment is: <strong>{assignments.map(a => `${a.row_name} → ${a.col_name} (${fmt(a.original_cost)})`).join(', ') || 'See assignment table above'}</strong>.
         </p>
         <p style={{ margin: '0 0 0.5rem', lineHeight: 1.8 }}>
           <strong>Total {isMin ? 'cost' : 'value'} (from original matrix):</strong> {fmt(total)}.
@@ -611,19 +612,14 @@ function DetailsView({ result }) {
         </ul>
       </div>
 
-      <div className="section-divider">Event Log</div>
-      {hungarian.events?.length > 0 ? (
-        hungarian.events.map((evt, i) => (
-          <div className="expander" key={i}>
-            <details>
-              <summary className="expander-header">{evt.description}</summary>
-              <div className="expander-body">{evt.explanation}</div>
-            </details>
-          </div>
-        ))
-      ) : (
-        <p style={{ color: 'var(--text-muted)' }}>No events recorded.</p>
-      )}
+      <div style={{ marginTop: '1rem' }}>
+        <EventLog
+          events={result.events}
+          problemType="Assignment"
+          rowNames={balRows}
+          colNames={balCols}
+        />
+      </div>
     </div>
   )
 }

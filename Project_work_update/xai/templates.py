@@ -4,7 +4,7 @@ TRANSPORTATION_TEMPLATES: Dict[str, Dict[str, str]] = {
     "start": {
         "concise": "Starting {method} algorithm.",
         "detailed": "Starting {method} to find an initial basic feasible solution for the transportation problem with {num_sources} sources and {num_destinations} destinations.",
-        "technical": "Initializing {method} on a {num_sources}x{num_destinations} balanced transportation problem.",
+        "technical": "Initializing {method} on a {num_sources}×{num_destinations} balanced transportation problem.",
     },
     "allocation": {
         "concise": "Allocate {quantity} units to cell ({row}, {col}) at cost {cost}.",

@@ -69,13 +69,13 @@ def solve_north_west_corner(
         "concise": "Starting North-West Corner Method.",
         "detailed": (
             "Starting North-West Corner Method on a "
-            f"{num_sources}x{num_dests} balanced transportation table. "
+            f"{num_sources}×{num_dests} balanced transportation table. "
             "We start at the top-left (north-west) cell and allocate the minimum of "
             "available supply and demand, moving right when demand is satisfied and "
             "down when supply is exhausted."
         ),
         "technical": (
-            f"Initializing NW-Corner on {num_sources}x{num_dests} BTP. "
+            f"Initializing NW-Corner on {num_sources}×{num_dests} BTP. "
             f"Cursor starts at (1,1). Allocation rule: x_{{ij}} = min(s_i, d_j)."
         ),
         "explanation": (

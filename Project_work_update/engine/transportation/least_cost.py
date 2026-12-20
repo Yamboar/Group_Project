@@ -104,13 +104,13 @@ def solve_least_cost(
         "total_cell_cost": None,
         "concise": "Starting Least Cost Method.",
         "detailed": (
-            f"Starting Least Cost Method on a {num_sources}x{num_dests} balanced "
+            f"Starting Least Cost Method on a {num_sources}×{num_dests} balanced "
             "transportation table. At each step, the cell with the lowest cost among "
             "all available (non-restricted, non-exhausted) cells is selected. "
             "Tie-breaking: smallest row index, then smallest column index."
         ),
         "technical": (
-            f"Initializing Least Cost Method on {num_sources}x{num_dests} BTP. "
+            f"Initializing Least Cost Method on {num_sources}×{num_dests} BTP. "
             "Selection rule: argmin_{{(i,j) available}} c_{{ij}}. "
             "Tie-break: lexicographic (i, j) ascending."
         ),

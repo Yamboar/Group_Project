@@ -4,6 +4,7 @@ import DataTable from '../components/DataTable.jsx'
 import ObjectiveSelector from '../components/ObjectiveSelector.jsx'
 import AITab from '../components/AITab.jsx'
 import SolutionReport from '../components/SolutionReport.jsx'
+import EventLog from '../components/EventLog.jsx'
 import { solveTransportation, explainTransportation } from '../api/client.js'
 
 const METHODS = [
@@ -224,7 +225,7 @@ function Transportation() {
           { id: 'input',    label: '1 · Input',    icon: '📝' },
           { id: 'solution', label: '2 · Solution',  icon: '✅' },
           { id: 'details',  label: '3 · Steps',     icon: '🔍' },
-          { id: 'ai',       label: '4 ? Explanations', icon: '🤖' },
+          { id: 'ai',       label: '4 · Explanations', icon: '🤖' },
         ].map((t) => (
           <button
             key={t.id}
@@ -660,7 +661,7 @@ function DetailsView({ result }) {
                       So, allocation = min(available supply, available demand) = <strong>{fmt(d.quantity)}</strong> units.
                     </p>
                     <p style={{ margin: '0 0 0.5rem', lineHeight: 1.8 }}>
-                      <strong>Cost calculation for this route:</strong> {fmt(d.quantity)} ? {fmt(unitCost)} = <strong>{fmt(lineCost)}</strong>.
+                      <strong>Cost calculation for this route:</strong> {fmt(d.quantity)} × {fmt(unitCost)} = <strong>{fmt(lineCost)}</strong>.
                     </p>
                     <p style={{ margin: '0 0 0.5rem', lineHeight: 1.8 }}>
                       <strong>Why this decision (from solver trace):</strong> {d.explanation}
@@ -693,7 +694,7 @@ function DetailsView({ result }) {
       <div className="card" style={{ margin: '1rem 0' }}>
         <div className="card-title">Initial feasible solution (total cost)</div>
         <p style={{ marginTop: 0, lineHeight: 1.8 }}>
-          Now let's add up the cost of every allocated route. Total cost = sum of (allocated units ? unit cost) for all allocated routes.
+          Now let's add up the cost of every allocated route. Total cost = sum of (allocated units × unit cost) for all allocated routes.
         </p>
         <div className="table-wrap">
           <table className="data-table">
@@ -731,7 +732,7 @@ function DetailsView({ result }) {
               <details open={showAll}>
                 <summary className="expander-header">
                   <span style={{ color: 'var(--brand-blue)', marginRight: '0.5rem' }}>Iteration {it.iteration}</span>
-                  Cost: {fmt(it.old_cost)} ? <strong style={{ color: 'var(--brand-green)' }}>{fmt(it.new_cost)}</strong>
+                  Cost: {fmt(it.old_cost)} → <strong style={{ color: 'var(--brand-green)' }}>{fmt(it.new_cost)}</strong>
                 </summary>
                 <div className="expander-body">
                   {it.all_candidates_summary?.length > 0 && (
@@ -847,13 +848,22 @@ function DetailsView({ result }) {
         </div>
       </div>
 
+      <div style={{ margin: '1rem 0' }}>
+        <EventLog
+          events={result.events}
+          problemType="Transportation"
+          rowNames={namesR}
+          colNames={namesC}
+        />
+      </div>
+
       <div className="card" style={{ marginBottom: '1rem' }}>
         <div className="card-title">What you should remember</div>
         <ul style={{ margin: 0, paddingLeft: '1.1rem', lineHeight: 1.8 }}>
           <li>Always check whether total supply equals total demand before solving; balance with a dummy if needed.</li>
           <li>For NWC, start at the top-left cell. For Least Cost, pick the cheapest eligible cell. For VAM, use penalties (difference between two smallest costs).</li>
           <li>Allocation at each step = min(remaining supply, remaining demand). Then update both.</li>
-          <li>Total cost = sum of (allocation ? unit cost) for every allocated route.</li>
+          <li>Total cost = sum of (allocation × unit cost) for every allocated route.</li>
           <li>Stepping Stone: if no unused route can lower total cost, the solver has reached the lowest-cost plan for the given costs and restrictions.</li>
         </ul>
       </div>
