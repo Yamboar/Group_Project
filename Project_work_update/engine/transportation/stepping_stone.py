@@ -230,6 +230,98 @@ def _reduced_costs(
     ]
 
 
+def _fmt(value: float) -> str:
+    """Compact, stable number formatting for user-facing solver explanations."""
+    return f"{value:.6g}"
+
+
+def _unit_word(value: float) -> str:
+    return "unit" if abs(value - 1.0) < 1e-9 else "units"
+
+
+def _candidate_transfer_details(
+    allocation: List[List[float]],
+    cost_matrix: List[List[float]],
+    current_cost: float,
+    loop: List[List[int]],
+    signs: List[str],
+    row: int,
+    col: int,
+    improvement_index: float,
+) -> Dict[str, Any]:
+    """Describe a trial transfer in plain business language.
+
+    All quantities are derived from the same trial allocation used by the
+    optimizer; this function only changes the wording, never the solver state.
+    """
+    cells = _loop_unique_cells(loop)
+    signs_slice = signs[:len(cells)]
+    trial_allocation, quantity, _ = _adjust_allocation(allocation, loop, signs)
+    trial_cost = _compute_cost(trial_allocation, cost_matrix)
+    cost_change = trial_cost - current_cost
+
+    receiving = ", ".join(
+        f"({r+1},{c+1})"
+        for k, (r, c) in enumerate(cells)
+        if signs_slice[k] == "+"
+    )
+    giving_up = ", ".join(
+        f"({r+1},{c+1})"
+        for k, (r, c) in enumerate(cells)
+        if signs_slice[k] == "-"
+    )
+    qty = _fmt(quantity)
+    before = _fmt(current_cost)
+    after = _fmt(trial_cost)
+
+    if improvement_index < -EPSILON:
+        if quantity > 1e-6 and cost_change < -0.005:
+            per_unit_saving = -cost_change / quantity
+            outcome = (
+                f"The added units go to routes that cost {_fmt(per_unit_saving)} less "
+                f"per unit overall than the routes giving up units. Total cost would "
+                f"fall from {before} to {after}, a saving of {_fmt(-cost_change)}. "
+                f"This transfer is worth applying."
+            )
+        else:
+            outcome = (
+                f"The added units would cost less per unit overall, but only {qty} "
+                f"{_unit_word(quantity)} can move. Total cost would stay effectively unchanged, so this is not "
+                f"a practical saving."
+            )
+    elif abs(improvement_index) <= EPSILON:
+        outcome = (
+            f"The added and removed units have the same overall cost, so total cost "
+            f"would stay at {before}. This is an equally good alternative, not a saving."
+        )
+    elif cost_change > 0.005:
+        outcome = (
+            f"The added units cost more overall than the removed units, so total cost "
+            f"would rise from {before} to {after}, an increase of {_fmt(cost_change)}. "
+            f"This transfer is not applied."
+        )
+    else:
+        outcome = (
+            f"The added units do not cost less overall than the removed units, so this "
+            f"transfer would not reduce total cost."
+        )
+
+    explanation = (
+        f"Testing Cell ({row+1},{col+1}): transfer {qty} {_unit_word(quantity)} from "
+        f"{giving_up} to {receiving}. {outcome}"
+    )
+
+    return {
+        "allocation": trial_allocation,
+        "quantity": quantity,
+        "cost_after": trial_cost,
+        "cost_change": cost_change,
+        "receiving": receiving,
+        "giving_up": giving_up,
+        "explanation": explanation,
+    }
+
+
 def _adjust_allocation(
     allocation: List[List[float]],
     loop: List[List[int]],
@@ -387,10 +479,9 @@ def solve_stepping_stone(
         seen_states.add(state_key)
 
         non_basic = _get_non_basic_cells(current_alloc, m, n)
-        u, v = _compute_potentials(basis, m, cost_matrix)
-        reduced = _reduced_costs(cost_matrix, u, v)
 
         candidates: List[SteppingStoneCandidate] = []
+        candidate_details: Dict[Tuple[int, int], Dict[str, Any]] = {}
         for (ni, nj) in non_basic:
             if (ni, nj) in restricted:
                 continue
@@ -404,21 +495,16 @@ def solve_stepping_stone(
                 )
             )
             is_alt = abs(idx) <= EPSILON
-
-            cand_exp = (
-                f"Cell ({ni+1},{nj+1}): reduced cost = {idx:.6g} "
-                f"(c_{{ij}}-u_i-v_j = {cost_matrix[ni][nj]:.6g}-{u[ni]:.6g}-{v[nj]:.6g}). "
-                f"Loop: {loop_display}. "
-                + ("Negative → improvement possible." if idx < -EPSILON
-                   else ("Zero → alternative optimum candidate." if is_alt
-                         else "Non-negative → no improvement."))
+            details = _candidate_transfer_details(
+                current_alloc, cost_matrix, current_cost, loop, signs, ni, nj, idx
             )
+            candidate_details[(ni, nj)] = details
 
             candidates.append(SteppingStoneCandidate(
                 row=ni, col=nj,
                 loop=loop, signs=signs,
                 improvement_index=idx,
-                explanation=cand_exp,
+                explanation=details["explanation"],
                 loop_display=loop_display,
                 is_alternative_optimum=is_alt,
             ))
@@ -488,10 +574,11 @@ def solve_stepping_stone(
                 is_optimal=True,
                 final_improvement_indices=candidates,
                 explanation=(
-                    f"Stepping Stone complete after {iteration-1} iteration(s). "
-                    f"Optimal cost = {_compute_cost(final_alloc, cost_matrix)}."
+                    f"Cost-saving check complete after {iteration-1} transfer(s). "
+                    f"The recommended plan costs {_compute_cost(final_alloc, cost_matrix)}. "
+                    f"No further transfer lowers that total."
                     + (
-                        f" Alternative optima exist at cells "
+                        f" An equally good alternative route exists at "
                         f"{[(r+1,c+1) for r,c in alt_cells]}."
                         if alt_cells else ""
                     )
@@ -514,8 +601,10 @@ def solve_stepping_stone(
         best = best_candidates[0]
         tie_in_selection = len(best_candidates) > 1
 
-        new_alloc, theta, adj_exp = _adjust_allocation(current_alloc, best.loop, best.signs)
-        new_cost = _compute_cost(new_alloc, cost_matrix)
+        best_details = candidate_details[(best.row, best.col)]
+        new_alloc = best_details["allocation"]
+        theta = best_details["quantity"]
+        new_cost = best_details["cost_after"]
 
         # Summarise all candidates for XAI.
         all_cand_summary = sorted(
@@ -527,22 +616,37 @@ def solve_stepping_stone(
                     "is_alternative_optimum": c.is_alternative_optimum,
                     "selected": (c.row == best.row and c.col == best.col),
                     "explanation": c.explanation,
+                    "transfer_quantity": candidate_details[(c.row, c.col)]["quantity"],
+                    "cost_after": candidate_details[(c.row, c.col)]["cost_after"],
+                    "cost_change": candidate_details[(c.row, c.col)]["cost_change"],
+                    "receiving_routes": candidate_details[(c.row, c.col)]["receiving"],
+                    "giving_up_routes": candidate_details[(c.row, c.col)]["giving_up"],
                 }
                 for c in candidates
             ],
             key=lambda x: x["improvement_index"],
         )
 
+        practical_saving = theta > 1e-6 and current_cost - new_cost > 0.005
+        if practical_saving:
+            per_unit_saving = (current_cost - new_cost) / theta
+            result_text = (
+                f"The added units go to routes that cost {_fmt(per_unit_saving)} less "
+                f"per unit overall than the routes giving up units, so total cost falls "
+                f"from {_fmt(current_cost)} to {_fmt(new_cost)}, a saving of "
+                f"{_fmt(current_cost - new_cost)}."
+            )
+        else:
+            result_text = (
+                f"Only {_fmt(theta)} {_unit_word(theta)} can move, so total cost stays "
+                f"effectively unchanged; this is not a practical saving."
+            )
         iter_exp = (
-            f"Iteration {iteration}: Entering cell ({best.row+1},{best.col+1}) "
-            f"with improvement index = {best.improvement_index:.6g}. "
-            f"Loop: {best.loop_display}. "
-            f"{adj_exp} "
-            f"Cost: {current_cost:.6g} → {new_cost:.6g} "
-            f"(reduction = {current_cost - new_cost:.6g})."
+            f"Iteration {iteration}: Testing Cell ({best.row+1},{best.col+1}). "
+            f"Transfer {_fmt(theta)} {_unit_word(theta)} from {best_details['giving_up']} "
+            f"to {best_details['receiving']}. {result_text}"
             + (
-                f" Tie-break applied among {len(best_candidates)} equally improving cells; "
-                f"selected top-left."
+                " Several transfers offered the same saving; this one was used."
                 if tie_in_selection else ""
             )
         )

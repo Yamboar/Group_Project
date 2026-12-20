@@ -161,7 +161,7 @@ function TransportationHelp() {
       </Expandable>
 
       <h2>Optimization</h2>
-      <Expandable title="Stepping Stone / MODI Method" icon="🪨" accentColor="var(--brand-green)">
+      <Expandable title="Stepping Stone Optimization" icon="🪨" accentColor="var(--brand-green)">
         <InfoRow label="Purpose" value="Optimize any BFS to global optimality" />
         <InfoRow label="Basis" value="Maintains a spanning-tree basis (transportation simplex)" />
         <InfoRow label="Guarantee" value="Provably optimal when all improvement indices ≥ 0" />
@@ -187,10 +187,9 @@ function TransportationHelp() {
 
       <Expandable title="Alternative Optimal Solutions" icon="🎯" accentColor="var(--brand-blue)">
         <p style={{ fontSize: '0.88rem', lineHeight: 1.7 }}>
-          If a non-basic cell has an improvement index of exactly <strong>0</strong> at optimality, the
-          same total cost can be achieved by a different allocation. The engine lists those cells and
-          shows them in the XAI summary ("Alternative optimal solutions exist at cells …"), and the
-          event log records every zero-index cell for the final iteration.
+          If an unused route can be added without changing total cost, the same total cost can be
+          achieved by a different allocation. The engine lists those routes and shows them in the XAI
+          summary, and the event log records them for the final iteration.
         </p>
       </Expandable>
     </div>
@@ -343,7 +342,7 @@ function GuideHelp() {
       <Expandable title="Steps / Details Tab" icon="🔍" accentColor="var(--brand-blue)">
         <StepList items={[
           '<strong>Get the detailed algorithm trace</strong>: every matrix snapshot before/after each operation.',
-          'Transportation: every allocation decision (with alternatives considered and tie-breaking reasons), every Stepping Stone iteration (loop, θ, entering cell, improvement index), and the final reduced costs.',
+          'Transportation: every allocation decision, every cost-saving transfer checked during optimization, and the final result.',
           'Assignment: every Hungarian step with the covering lines and the zero positions.',
           '<strong>Event Log</strong>: a chronological list of everything the solver did, including degeneracy events and alternative-optimum detection.',
         ]} />
@@ -447,7 +446,7 @@ function AboutHelp() {
           { name: 'North-West Corner',     type: 'Transportation initial', color: 'badge-purple' },
           { name: 'Least Cost Method',     type: 'Transportation initial', color: 'badge-purple' },
           { name: "Vogel's Approximation", type: 'Transportation initial', color: 'badge-purple' },
-          { name: 'Stepping Stone / MODI', type: 'Transportation optimize', color: 'badge-blue' },
+          { name: 'Stepping Stone', type: 'Transportation optimize', color: 'badge-blue' },
           { name: 'Hungarian Method',      type: 'Assignment optimal',     color: 'badge-teal'   },
           { name: 'All-optimal-plans enumeration', type: 'Assignment results', color: 'badge-green' },
           { name: 'Restricted-cell handling',       type: 'Both modules',        color: 'badge-orange' },

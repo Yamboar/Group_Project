@@ -389,6 +389,10 @@ export default function SolutionReport({ problemType, result, explanation, onOpe
   const sourceTotals = groupTotals(plan, 'from', 'quantity')
   const destTotals = groupTotals(plan, 'to', 'quantity')
 
+  const decisionRationales = Array.isArray(report.decision_rationales) ? report.decision_rationales : []
+  const overallStrategy = report.overall_strategy || ''
+  const verificationInfo = report.verification_justification || null
+
   return (
     <div className="solution-report">
       <div className="card card-teal report-hero">
@@ -480,6 +484,73 @@ export default function SolutionReport({ problemType, result, explanation, onOpe
         </div>
       </section>
 
+      <section className="report-section">
+        <h3 className="report-section-title">Decision rationale (why this decision?)</h3>
+        <div className="card">
+          <p className="text-muted" style={{ marginTop: 0, marginBottom: '1rem', lineHeight: 1.7 }}>
+            Each item below explains one important decision made by the solver, using the actual values and recorded results for this problem.
+            Select a decision to see what was chosen, why it was chosen, what influenced it, and how it affected the plan.
+          </p>
+          {decisionRationales.length === 0 ? (
+            <p className="text-muted" style={{ margin: 0 }}>
+              Decision-level trace details are not available for this result. The recommended plan above is still based on the solver's actual output.
+            </p>
+          ) : (
+            <div className="decision-list">
+              {decisionRationales.map((d) => (
+                <details key={d.id} className="decision-card">
+                  <summary className="decision-summary">
+                    <span className="decision-summary-main">
+                      <span className="decision-step">{d.kind === 'adjustment' ? 'Adjustment' : 'Decision'} {d.step}</span>
+                      <span className="decision-title">{d.title}</span>
+                    </span>
+                    <span className="decision-summary-meta">
+                      {d.quantity != null && <span className="badge badge-blue">{fmt(d.quantity)} units</span>}
+                      {d.line_cost != null && <span className="badge badge-green">{money(d.line_cost)}</span>}
+                      {d.kind === 'adjustment' && d.contribution && <span className="badge badge-green">cost changed</span>}
+                    </span>
+                  </summary>
+                  <div className="decision-body">
+                    <div className="decision-grid">
+                      <div className="decision-block">
+                        <div className="decision-label">What the system decided</div>
+                        <p>{d.what}</p>
+                      </div>
+                      <div className="decision-block">
+                        <div className="decision-label">Why this decision was made</div>
+                        <p>{d.why}</p>
+                      </div>
+                      <div className="decision-block">
+                        <div className="decision-label">Information that influenced it</div>
+                        <BulletList items={d.influences || []} />
+                      </div>
+                      <div className="decision-block">
+                        <div className="decision-label">Effect on the rest of the plan</div>
+                        <p>{d.effect}</p>
+                      </div>
+                      <div className="decision-block decision-block-full">
+                        <div className="decision-label">How it contributes to the overall result</div>
+                        <p>{d.contribution}</p>
+                        {d.evidence_source && <p className="decision-evidence">Evidence: {d.evidence_source}</p>}
+                      </div>
+                    </div>
+                  </div>
+                </details>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className="report-section">
+        <h3 className="report-section-title">Overall strategy explanation</h3>
+        <div className="card">
+          <p style={{ margin: 0, lineHeight: 1.8 }}>
+            {overallStrategy || 'The individual decisions above combine to satisfy the stated requirements and produce the final recommended arrangement.'}
+          </p>
+        </div>
+      </section>
+
       <div className="grid-2">
         <section className="report-section">
           <h3 className="report-section-title">Why this plan was recommended</h3>
@@ -534,6 +605,20 @@ export default function SolutionReport({ problemType, result, explanation, onOpe
           </div>
         </section>
       </div>
+
+      <section className="report-section">
+        <h3 className="report-section-title">Verification and justification</h3>
+        <div className="card">
+          <BulletList items={(verificationInfo && verificationInfo.checks) || []} />
+          {!verificationInfo && (
+            <p style={{ margin: 0, lineHeight: 1.7 }}>
+              {verificationPassed
+                ? 'The result was checked against the problem requirements.'
+                : 'Verification details are not available for this result.'}
+            </p>
+          )}
+        </div>
+      </section>
 
       <section className="report-section">
         <h3 className="report-section-title">Key findings</h3>

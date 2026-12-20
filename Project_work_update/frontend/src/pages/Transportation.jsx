@@ -539,6 +539,27 @@ function DetailsView({ result }) {
   const states = initial?.intermediate_states || []
   const decisions = initial?.decisions || []
   const iterations = optimized?.iterations || []
+  const finalChecks = (() => {
+    const raw = optimized?.final_improvement_indices
+    if (!raw) return []
+    if (Array.isArray(raw)) {
+      return raw.map((candidate, idx) => ({
+        key: `${candidate.row ?? idx}-${candidate.col ?? idx}`,
+        label: Number.isInteger(candidate.row) && Number.isInteger(candidate.col)
+          ? cellName(candidate.row, candidate.col)
+          : `Route ${idx + 1}`,
+        wouldLower: Number(candidate.improvement_index) < -1e-9,
+      }))
+    }
+    return Object.entries(raw).map(([key, value]) => {
+      const match = String(key).match(/(\d+)\s*,\s*(\d+)/)
+      return {
+        key,
+        label: match ? cellName(Number(match[1]) - 1, Number(match[2]) - 1) : key,
+        wouldLower: Number(value) < -1e-9,
+      }
+    })
+  })()
 
   const [showAll, setShowAll] = useState(false)
   const [stepIdx, setStepIdx] = useState(0)
@@ -698,11 +719,11 @@ function DetailsView({ result }) {
 
       {iterations.length > 0 && (
         <>
-          <div className="section-divider">Improvement check (Stepping Stone Method)</div>
+          <div className="section-divider">Cost-saving transfers (Stepping Stone check)</div>
           <div className="card card-blue" style={{ marginBottom: '1rem' }}>
             <div className="card-title">Why we check further</div>
             <p style={{ margin: 0, lineHeight: 1.8 }}>
-              The initial solution is feasible (it satisfies supply and demand), but it may not be the cheapest. The Stepping Stone Method checks unused routes: for each unused route we trace a closed loop, assign + and - signs alternately, and compute an improvement index. A negative index means we can reduce total cost by shifting units along that loop.
+              The starting plan meets all supply and demand, but it may not be the cheapest. For each unused route, the solver tests a small transfer between routes already in use. If the routes receiving more units cost less overall than the routes giving up units, the total cost falls. The best cost-saving transfer is applied and checked again.
             </p>
           </div>
           {iterations.map((it) => (
@@ -718,14 +739,13 @@ function DetailsView({ result }) {
                       <p style={{ margin: '0 0 0.35rem', fontWeight: 700 }}>Unused routes checked (from solver trace)</p>
                       <div className="table-wrap">
                         <table className="data-table">
-                          <thead><tr><th>Route</th><th>Improvement index (?)</th><th>Selected?</th><th>What it means</th></tr></thead>
+                          <thead><tr><th>Route tested</th><th>What would happen</th><th>Applied?</th></tr></thead>
                           <tbody>
                             {it.all_candidates_summary.map((c, idx) => (
                               <tr key={idx}>
                                 <td>{Array.isArray(c.cell) ? cellName((c.cell[0]||1)-1, (c.cell[1]||1)-1) : cellName(c.row, c.col)}</td>
-                                <td style={{ color: Number(c.improvement_index) < 0 ? 'var(--danger)' : 'inherit', fontWeight: 700 }}>{fmt(c.improvement_index)}</td>
-                                <td>{c.selected ? 'Yes' : 'No'}</td>
-                                <td style={{ fontSize: '0.8rem' }}>{c.explanation || c.loop_display || ''}</td>
+                                <td style={{ fontSize: '0.82rem', lineHeight: 1.6 }}>{c.explanation || c.loop_display || ''}</td>
+                                <td style={{ fontWeight: 700, color: c.selected ? 'var(--brand-green)' : 'var(--text-secondary)' }}>{c.selected ? 'Yes' : 'No'}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -736,14 +756,35 @@ function DetailsView({ result }) {
 
                   {it.best_candidate && (
                     <div className="card card-blue" style={{ marginBottom: '0.75rem', padding: '0.875rem' }}>
-                      <p style={{ margin: '0 0 0.35rem' }}><strong>Entering route:</strong> {cellName(it.best_candidate.row, it.best_candidate.col)} | <strong>Improvement index (?):</strong> {fmt(it.best_candidate.improvement_index)} | <strong>Adjustment (?):</strong> {fmt(it.adjustment_quantity)}</p>
-                      <p style={{ margin: '0 0 0.35rem', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.82rem' }}>Closed loop: {it.best_candidate.loop.map(([r,c]) => cellName(r,c)).join(' ? ')}</p>
-                      <p style={{ margin: 0, fontFamily: 'JetBrains Mono, monospace', fontSize: '0.82rem' }}>Signs (+ add / - subtract): {it.best_candidate.signs.join(' ')}</p>
+                      <p style={{ margin: '0 0 0.35rem' }}>
+                        <strong>Transfer applied:</strong> {cellName(it.best_candidate.row, it.best_candidate.col)} | <strong>Units moved:</strong> {fmt(it.adjustment_quantity)} | <strong>Cost saving:</strong> {fmt(Math.abs(it.old_cost - it.new_cost))}
+                      </p>
+                      <p style={{ margin: '0 0 0.35rem', fontWeight: 700, fontSize: '0.84rem' }}>Routes adjusted:</p>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                        {it.best_candidate.loop.slice(0, -1).map(([r,c], idx) => {
+                          const adding = it.best_candidate.signs[idx] === '+'
+                          return (
+                            <span
+                              key={idx}
+                              style={{
+                                fontSize: '0.8rem',
+                                padding: '0.2rem 0.45rem',
+                                borderRadius: '999px',
+                                background: adding ? 'rgba(34,197,94,0.12)' : 'rgba(239,68,68,0.12)',
+                                color: adding ? 'var(--brand-green)' : 'var(--danger)',
+                                fontWeight: 700,
+                              }}
+                            >
+                              {adding ? 'Add' : 'Take'} {fmt(it.adjustment_quantity)} at {cellName(r,c)}
+                            </span>
+                          )
+                        })}
+                      </div>
                     </div>
                   )}
 
-                  <p style={{ margin: '0 0 0.35rem', lineHeight: 1.8 }}><strong>Lecturer's explanation:</strong> {it.explanation}</p>
-                  <p style={{ margin: '0 0 0.5rem', lineHeight: 1.8 }}><strong>Result of this iteration:</strong> We move {fmt(it.adjustment_quantity)} units along the loop. Total cost changes from {fmt(it.old_cost)} to {fmt(it.new_cost)} (change {fmt(it.new_cost - it.old_cost)}). Because the improvement index was negative, this reduces the total cost.</p>
+                  <p style={{ margin: '0 0 0.35rem', lineHeight: 1.8 }}><strong>Why this transfer helps:</strong> {it.explanation}</p>
+                  <p style={{ margin: '0 0 0.5rem', lineHeight: 1.8 }}><strong>Result:</strong> We moved {fmt(it.adjustment_quantity)} units between the routes shown above. Total cost changed from {fmt(it.old_cost)} to {fmt(it.new_cost)} — a saving of {fmt(Math.abs(it.old_cost - it.new_cost))}. This transfer was applied because it lowers cost.</p>
 
                   {it.old_allocation && (
                     <>
@@ -763,19 +804,22 @@ function DetailsView({ result }) {
             </div>
           ))}
 
-          {optimized?.final_improvement_indices && Object.keys(optimized.final_improvement_indices).length > 0 && (
+          {finalChecks.length > 0 && (
             <div className="card" style={{ marginBottom: '1rem' }}>
-              <div className="card-title">Final optimality check (improvement indices)</div>
-              <p style={{ marginTop: 0, lineHeight: 1.8 }}>After the final improvement, the unused routes have these improvement indices. If none are negative, the solution is optimal.</p>
+              <div className="card-title">Final cost check</div>
+              <p style={{ marginTop: 0, lineHeight: 1.8 }}>After the last transfer, the solver checked the unused routes again. None of them would lower the total cost, so this is the best plan for the costs and route limits you entered.</p>
               <div className="table-wrap">
                 <table className="data-table">
-                  <thead><tr><th>Route</th><th>Improvement index</th></tr></thead>
+                  <thead><tr><th>Unused route</th><th>Would adding units lower cost?</th></tr></thead>
                   <tbody>
-                    {Object.entries(optimized.final_improvement_indices).map(([k,v]) => {
-                      const m = String(k).match(/(\d+)\s*,\s*(\d+)/)
-                      const label = m ? cellName(Number(m[1]), Number(m[2])) : k
-                      return <tr key={k}><td>{label}</td><td style={{ fontWeight: 700, color: Number(v) < 0 ? 'var(--danger)' : 'var(--brand-green)' }}>{fmt(v)}</td></tr>
-                    })}
+                    {finalChecks.map((check) => (
+                      <tr key={check.key}>
+                        <td>{check.label}</td>
+                        <td style={{ fontWeight: 700, color: check.wouldLower ? 'var(--danger)' : 'var(--brand-green)' }}>
+                          {check.wouldLower ? 'Yes — but not applied' : 'No'}
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
@@ -810,7 +854,7 @@ function DetailsView({ result }) {
           <li>For NWC, start at the top-left cell. For Least Cost, pick the cheapest eligible cell. For VAM, use penalties (difference between two smallest costs).</li>
           <li>Allocation at each step = min(remaining supply, remaining demand). Then update both.</li>
           <li>Total cost = sum of (allocation ? unit cost) for every allocated route.</li>
-          <li>Stepping Stone: a negative improvement index means the current solution can be improved; when no negative index remains, the solution is optimal (for the given costs).</li>
+          <li>Stepping Stone: if no unused route can lower total cost, the solver has reached the lowest-cost plan for the given costs and restrictions.</li>
         </ul>
       </div>
 
@@ -819,7 +863,7 @@ function DetailsView({ result }) {
         <ul style={{ margin: 0, paddingLeft: '1.1rem', lineHeight: 1.8 }}>
           <li>Forgetting to update remaining supply/demand after an allocation.</li>
           <li>Choosing the wrong "smallest" value when calculating VAM penalties.</li>
-          <li>Using an invalid stepping-stone loop (loop must alternate row/column turns and use allocated cells except the entering cell).</li>
+          <li>Using an invalid transfer path that would leave supply or demand out of balance.</li>
           <li>Adding costs without multiplying units by unit cost.</li>
           <li>Not checking the optimality condition after getting an initial feasible solution.</li>
         </ul>

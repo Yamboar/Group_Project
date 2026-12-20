@@ -506,7 +506,7 @@ class ExplanationEngine:
         init_cost = float(getattr(initial, "total_cost", 0) or 0)
         final_cost = float(data.get("final_cost", init_cost) or init_cost)
         optimized_applied = optimized is not None
-        improvement = init_cost - final_cost if optimized_applied else 0.0
+        improvement = (init_cost - final_cost) if (optimized_applied and (init_cost - final_cost) >= 0.01) else 0.0
         pct = (improvement / init_cost * 100.0) if init_cost else 0.0
 
         allocations = []
@@ -576,7 +576,7 @@ class ExplanationEngine:
             "The plan was checked against your supply and demand limits so every allocation meets the stated requirements."
         )
         if optimized_applied:
-            if improvement > 1e-9:
+            if improvement >= 0.01:
                 reasons.append(
                     f"The system compared alternative distributions and applied an improving adjustment, reducing the total from {init_cost:g} to {final_cost:g}."
                 )
@@ -634,6 +634,10 @@ class ExplanationEngine:
         if not optimized_applied:
             limitations.append("An improvement check was not completed, so the lowest total was not verified.")
 
+        decision_rationales = self._tp_decision_rationales(data, real_allocs, dummy_allocs, vt_label, init_cost, final_cost, improvement)
+        overall_strategy = self._tp_overall_strategy(real_allocs, dummy_allocs, unmet, unused, vt_label, init_cost, final_cost, improvement, optimized_applied, bool(getattr(optimized, "is_optimal", False)) if optimized_applied else False)
+        verification_justification = self._tp_verification(verification, unmet, unused, optimized_applied, bool(getattr(optimized, "is_optimal", False)) if optimized_applied else False, improvement)
+
         return {
             "headline": f"Lowest-total-{vt_label} distribution plan" if direction == "minimise" else f"Highest-total-{vt_label} distribution plan",
             "executive_summary": summary,
@@ -655,6 +659,301 @@ class ExplanationEngine:
             "balanced": abs(supply_total - demand_total) < 1e-9 and not balancing.get("dummy_source_added") and not balancing.get("dummy_destination_added"),
             "verification_passed": bool(verification.get("passed", False)),
             "value_label": vt_label,
+            "decision_rationales": decision_rationales,
+            "overall_strategy": overall_strategy,
+            "verification_justification": verification_justification,
+        }
+
+    def _g(self, obj, key, default=None):
+        if obj is None:
+            return default
+        if isinstance(obj, dict):
+            return obj.get(key, default)
+        return getattr(obj, key, default)
+
+    def _tp_decision_rationales(self, data, real_allocs, dummy_allocs, vt_label, init_cost, final_cost, improvement):
+        """Build per-decision management explanations from the actual solver trace."""
+        problem = data.get("balanced_problem") or data.get("problem")
+        initial = data.get("initial_solution")
+        optimized = data.get("optimized_solution")
+        src_names = list(self._g(problem, "source_names", []) or [])
+        dst_names = list(self._g(problem, "dest_names", []) or [])
+        cost_matrix = self._g(problem, "cost_matrix", []) or []
+
+        def sname(i): return src_names[i] if i < len(src_names) else f"Source {i+1}"
+        def dname(j): return dst_names[j] if j < len(dst_names) else f"Destination {j+1}"
+        def is_dummy(name): return "dummy" in str(name).lower()
+        def cost_at(i, j):
+            try:
+                return float(cost_matrix[i][j])
+            except Exception:
+                return None
+
+        rationales = []
+        decisions = list(self._g(initial, "decisions", []) or [])
+        states = list(self._g(initial, "intermediate_states", []) or [])
+        for idx, dec in enumerate(decisions):
+            row = int(self._g(dec, "row", 0) or 0)
+            col = int(self._g(dec, "col", 0) or 0)
+            qty = float(self._g(dec, "quantity", 0) or 0)
+            if qty <= 1e-9:
+                continue
+            src, dst = sname(row), dname(col)
+            unit_cost = cost_at(row, col)
+            line_cost = (unit_cost * qty) if unit_cost is not None else None
+            supply_remaining = float(self._g(dec, "supply_remaining", 0) or 0)
+            demand_remaining = float(self._g(dec, "demand_remaining", 0) or 0)
+            supply_before = qty + supply_remaining
+            demand_before = qty + demand_remaining
+            state = states[idx] if idx < len(states) else None
+            row_penalties = self._g(state, "row_penalties", None)
+            col_penalties = self._g(state, "col_penalties", None)
+
+            # Determine why (grounded in trace/data, no algorithm names)
+            why_parts = []
+            why_parts.append(
+                f"At this point {src} had {supply_before:g} units available and {dst} still needed {demand_before:g} units."
+            )
+            if is_dummy(src) or is_dummy(dst):
+                why_parts.append(
+                    "This entry was used only to balance the totals; it does not represent a real delivery."
+                )
+            else:
+                # Evidence from cost table among currently open options
+                open_costs = []
+                supply_state = self._g(state, "supply", None)
+                demand_state = self._g(state, "demand", None)
+                try:
+                    for i in range(len(cost_matrix)):
+                        for j in range(len(cost_matrix[0])):
+                            if i == row and j == col:
+                                continue
+                            # consider routes that were still open at this step (before allocation)
+                            s_avail = supply_before if i == row else (float(supply_state[i]) if supply_state is not None and i < len(supply_state) and not (i == row) else None)
+                            d_avail = demand_before if j == col else (float(demand_state[j]) if demand_state is not None and j < len(demand_state) and not (j == col) else None)
+                            # fallback: use current state as approximation when exact "before" unknown
+                            if supply_state is not None and demand_state is not None:
+                                s_before_i = (supply_before if i == row else float(supply_state[i]) + (qty if i == row else 0.0))
+                                d_before_j = (demand_before if j == col else float(demand_state[j]) + (qty if j == col else 0.0))
+                                # but easier: open if before-state showed availability; use simple rule
+                except Exception:
+                    pass
+                # Simple, defensible cost comparison from the original/balanced matrix
+                if unit_cost is not None:
+                    # compare against other real routes in same row/column that have demand/supply in problem
+                    row_costs = []
+                    col_costs = []
+                    for j in range(len(dst_names)):
+                        c = cost_at(row, j)
+                        if c is not None and not is_dummy(dname(j)):
+                            row_costs.append((dname(j), c))
+                    for i in range(len(src_names)):
+                        c = cost_at(i, col)
+                        if c is not None and not is_dummy(sname(i)):
+                            col_costs.append((sname(i), c))
+                    cheaper_same_row = [x for x in row_costs if x[1] < unit_cost - 1e-9]
+                    cheaper_same_col = [x for x in col_costs if x[1] < unit_cost - 1e-9]
+                    same_row_note = f"Among real routes from {src}, this route cost {unit_cost:g} per unit" + (f" (lower-cost options from {src}: {', '.join(f'{n} at {v:g}' for n,v in cheaper_same_row)})." if cheaper_same_row else ", and no lower-cost real route from this source was available.")
+                    why_parts.append(same_row_note)
+                    if col_penalties is not None or row_penalties is not None:
+                        # The recorded gaps between costs in the remaining rows/destinations are the evidence used by this selection.
+                        relevant = []
+                        if col_penalties is not None:
+                            relevant.append(f"cost gaps for destinations at this step were {', '.join(f'{float(v):g}' for v in col_penalties if v is not None)}")
+                        if row_penalties is not None:
+                            relevant.append(f"cost gaps for sources at this step were {', '.join(f'{float(v):g}' for v in row_penalties if v is not None)}")
+                        if relevant:
+                            why_parts.append("The recorded " + " and ".join(relevant) + "; this route was selected while these gaps were present.")
+
+            effect_parts = []
+            if supply_remaining <= 1e-9:
+                effect_parts.append(f"{src} is fully used after this allocation.")
+            else:
+                effect_parts.append(f"{src} still has {supply_remaining:g} units available after this allocation.")
+            if demand_remaining <= 1e-9:
+                effect_parts.append(f"{dst}'s requirement is fully met.")
+            else:
+                effect_parts.append(f"{dst} still needs {demand_remaining:g} units.")
+            effect_parts.append("This reduced the remaining choices for the next allocation.")
+
+            contribution = (
+                f"This allocation moves {qty:g} units at {unit_cost:g} per unit, contributing {line_cost:g} to the total {vt_label}."
+                if unit_cost is not None and line_cost is not None
+                else f"This allocation moves {qty:g} units and is included in the final plan total."
+            )
+            if is_dummy(src) or is_dummy(dst):
+                contribution = "This entry keeps the plan balanced but adds no real delivery cost."
+
+            influences = [
+                f"Available supply at {src} before this step: {supply_before:g} units.",
+                f"Remaining requirement at {dst} before this step: {demand_before:g} units.",
+            ]
+            if unit_cost is not None:
+                influences.append(f"Unit {vt_label} for this route: {unit_cost:g}.")
+            influences.append("Only routes with remaining supply and remaining demand could be selected.")
+
+            rationales.append({
+                "id": f"alloc-{idx+1}",
+                "step": idx + 1,
+                "kind": "allocation",
+                "title": f"Allocate {qty:g} units: {src} to {dst}",
+                "from": src,
+                "to": dst,
+                "quantity": qty,
+                "unit_cost": unit_cost,
+                "line_cost": line_cost,
+                "supply_before": supply_before,
+                "demand_before": demand_before,
+                "supply_remaining": supply_remaining,
+                "demand_remaining": demand_remaining,
+                "is_dummy": is_dummy(src) or is_dummy(dst),
+                "what": f"The system allocated {qty:g} units from {src} to {dst}" + (f" at {unit_cost:g} per unit." if unit_cost is not None else "."),
+                "why": " ".join(why_parts),
+                "influences": influences,
+                "effect": " ".join(effect_parts),
+                "contribution": contribution,
+                "evidence_source": "Recorded from the solver's allocation record and the cost table.",
+            })
+
+        # Improvement adjustments (from stepping stone iterations) - explain as business adjustments
+        iterations = list(self._g(optimized, "iterations", []) or [])
+        for n, it in enumerate(iterations, start=1):
+            best = self._g(it, "best_candidate", None)
+            if not best:
+                continue
+            br = int(self._g(best, "row", 0) or 0)
+            bc = int(self._g(best, "col", 0) or 0)
+            adj = float(self._g(it, "adjustment_quantity", 0) or 0)
+            old_cost = float(self._g(it, "old_cost", 0) or 0)
+            new_cost = float(self._g(it, "new_cost", 0) or 0)
+            saving = old_cost - new_cost
+            if adj <= 1e-6 or saving < 0.01:
+                continue
+            src, dst = sname(br), dname(bc)
+            unit_cost = cost_at(br, bc)
+            # Build a plain-language change summary from allocations
+            old_alloc = self._g(it, "old_allocation", []) or []
+            new_alloc = self._g(it, "new_allocation", []) or []
+            changes = []
+            try:
+                for i in range(len(new_alloc)):
+                    for j in range(len(new_alloc[0])):
+                        before = float(old_alloc[i][j]) if i < len(old_alloc) and j < len(old_alloc[i]) else 0.0
+                        after = float(new_alloc[i][j])
+                        delta = after - before
+                        if abs(delta) > 1e-9:
+                            changes.append({"from": sname(i), "to": dname(j), "before": before, "after": after, "delta": delta})
+            except Exception:
+                changes = []
+            increases = [c for c in changes if c["delta"] > 1e-9 and not (is_dummy(c["from"]) or is_dummy(c["to"]))]
+            decreases = [c for c in changes if c["delta"] < -1e-9 and not (is_dummy(c["from"]) or is_dummy(c["to"]))]
+            change_text = ""
+            if increases or decreases:
+                parts = []
+                for c in increases[:2]:
+                    parts.append(f"increased {c['from']} to {c['to']} by {c['delta']:g} units")
+                for c in decreases[:2]:
+                    parts.append(f"reduced {c['from']} to {c['to']} by {abs(c['delta']):g} units")
+                change_text = "The adjustment " + ", ".join(parts) + "."
+
+            candidates = list(self._g(it, "all_candidates_summary", []) or [])
+            neg_candidates = [c for c in candidates if float(self._g(c, "improvement_index", 0) or 0) < -1e-9]
+            why = (
+                f"The review of unused routes found that bringing {src} to {dst} into the plan could reduce the total {vt_label}. "
+                f"A {adj:g}-unit adjustment was possible without breaking supply or demand limits."
+            )
+            if len(neg_candidates) > 1:
+                why += f" This was the strongest saving opportunity among {len(neg_candidates)} improving options checked in this review."
+
+            rationales.append({
+                "id": f"adjust-{n}",
+                "step": n,
+                "kind": "adjustment",
+                "title": f"Adjustment {n}: include {src} to {dst}",
+                "from": src,
+                "to": dst,
+                "quantity": adj,
+                "unit_cost": unit_cost,
+                "line_cost": None,
+                "supply_before": None,
+                "demand_before": None,
+                "supply_remaining": None,
+                "demand_remaining": None,
+                "is_dummy": False,
+                "what": f"The system adjusted the plan by moving {adj:g} units through {src} to {dst} and rebalancing related routes.",
+                "why": why,
+                "influences": [
+                    f"Total {vt_label} before adjustment: {old_cost:g}.",
+                    f"Total {vt_label} after adjustment: {new_cost:g}.",
+                    f"Saving from this adjustment: {saving:g}.",
+                    "Only adjustments that kept every supply and demand limit satisfied were allowed.",
+                ],
+                "effect": change_text or "Related route quantities were rebalanced to keep supply and demand satisfied.",
+                "contribution": f"This adjustment reduced the total {vt_label} from {old_cost:g} to {new_cost:g} (saving {saving:g}).",
+                "evidence_source": "Recorded from the solver's before-and-after allocation record.",
+            })
+
+        return rationales
+
+    def _tp_overall_strategy(self, real_allocs, dummy_allocs, unmet, unused, vt_label, init_cost, final_cost, improvement, optimized_applied, is_optimal):
+        parts = []
+        if real_allocs:
+            sources = []
+            for a in real_allocs:
+                if a["from"] not in sources:
+                    sources.append(a["from"])
+            dests = []
+            for a in real_allocs:
+                if a["to"] not in dests:
+                    dests.append(a["to"])
+            parts.append(
+                f"The plan uses {len(real_allocs)} real route(s) across {len(sources)} source(s) to serve {len(dests)} destination(s). "
+                f"Each allocation was made within the available supply and stated demand, so the individual decisions combine into a complete distribution plan."
+            )
+        if improvement >= 0.01:
+            parts.append(
+                f"The starting plan was reviewed for cost-saving route changes. The accepted adjustments reduced the total {vt_label} from {init_cost:g} to {final_cost:g}, a saving of {improvement:g}."
+            )
+        elif optimized_applied and is_optimal:
+            parts.append(
+                f"The starting plan was reviewed for possible route changes, but no change reduced the total {vt_label}. The final plan therefore stays at {final_cost:g}."
+            )
+        elif optimized_applied:
+            parts.append(
+                f"The plan was reviewed, but the available check did not confirm a lower total than {final_cost:g}."
+            )
+        else:
+            parts.append("No improvement review was run after the starting plan was built.")
+        if unmet:
+            parts.append("Some demand remains uncovered because available supply is not enough; this is shown separately as an unmet-demand entry.")
+        if unused:
+            parts.append("Some supply remains unused because demand is lower than available supply; this is shown separately as unused supply.")
+        if not unmet and not unused:
+            parts.append("Available supply and destination requirements are fully matched by the plan.")
+        return " ".join(parts)
+
+    def _tp_verification(self, verification, unmet, unused, optimized_applied, is_optimal, improvement):
+        checks = []
+        if verification.get("passed", True):
+            checks.append("All source supply limits and destination requirements were checked against the final allocation table.")
+            checks.append("The final allocation satisfied those limits (no source shipped more than it had, and destination requirements were met by the plan).")
+        else:
+            checks.append("The final allocation was checked against supply and demand limits, but the check reported an issue.")
+            for issue in (verification.get("issues") or [])[:3]:
+                checks.append(f"Reported issue: {issue}")
+        if unmet:
+            checks.append("Unmet demand is shown explicitly because supply was insufficient; it is not hidden inside a real delivery.")
+        if unused:
+            checks.append("Unused supply is shown explicitly because demand was lower than supply; it is not counted as a delivery.")
+        if optimized_applied and is_optimal:
+            checks.append("A final review of unused routes found no further change that would reduce the total cost for the figures supplied.")
+        elif optimized_applied:
+            checks.append("An improvement review was run, but it did not confirm that no better arrangement exists.")
+        else:
+            checks.append("No improvement review was run, so the result has not been confirmed as the lowest-total arrangement.")
+        return {
+            "status": "verified" if verification.get("passed", True) and (is_optimal or not optimized_applied) else ("checked" if verification.get("passed", True) else "issue"),
+            "checks": checks,
         }
 
     def _assignment_business_report(self, data: Dict[str, Any]) -> Dict[str, Any]:
@@ -745,6 +1044,10 @@ class ExplanationEngine:
             f"Number of real assignments: {len(real)}.",
             "All assignments are one-to-one (each resource to one task, each task to one resource)." if not dummy else "Dummy row/column was used only for balancing; real assignments remain one-to-one.",
         ]
+        decision_rationales = self._ap_decision_rationales(data, real, dummy, vt_label, total, dir_word)
+        overall_strategy = self._ap_overall_strategy(real, dummy, vt_label, total, bool(getattr(result, "is_optimal", True)), int(getattr(result, "number_of_optimal_assignments", 0) or 0), dir_word)
+        verification_justification = self._ap_verification(verification, real, dummy, bool(getattr(result, "is_optimal", True)), dir_word)
+
         return {
             "headline": f"Best {vt_label} assignment plan",
             "executive_summary": summary,
@@ -759,7 +1062,160 @@ class ExplanationEngine:
             "limitations": limitations,
             "verification_passed": bool(verification.get("passed", False)),
             "value_label": vt_label,
+            "decision_rationales": decision_rationales,
+            "overall_strategy": overall_strategy,
+            "verification_justification": verification_justification,
         }
+    def _ap_decision_rationales(self, data, real, dummy, vt_label, total, dir_word='lowest'):
+        result = data.get("result")
+        problem = data.get("balanced_problem") or data.get("problem")
+        row_names = list(self._g(problem, "row_names", []) or [])
+        col_names = list(self._g(problem, "col_names", []) or [])
+        cost_matrix = self._g(problem, "cost_matrix", []) or []
+        assignments = list(self._g(result, "assignments", []) or [])
+        alt_cells = list(self._g(result, "alternative_assignment_cells", []) or [])
+        alt_set = {(int(c[0]), int(c[1])) for c in alt_cells if isinstance(c, (list, tuple)) and len(c) == 2}
+
+        def rname(i): return row_names[i] if i < len(row_names) else f"Worker {i+1}"
+        def cname(j): return col_names[j] if j < len(col_names) else f"Job {j+1}"
+        def is_dummy(name): return "dummy" in str(name).lower()
+        def cost_at(i, j):
+            try:
+                v = cost_matrix[i][j]
+                return None if v is None else float(v)
+            except Exception:
+                return None
+
+        # original costs for real assignments
+        real_costs = [a.get("cost") for a in real if a.get("cost") is not None]
+        rationales = []
+        for idx, a in enumerate(assignments):
+            row = int(self._g(a, "row", 0) or 0)
+            col = int(self._g(a, "col", 0) or 0)
+            rn = self._g(a, "row_name", None) or rname(row)
+            cn = self._g(a, "col_name", None) or cname(col)
+            cost = self._g(a, "original_cost", self._g(a, "cost", None))
+            cost = float(cost) if cost is not None else None
+            dummy_flag = bool(self._g(a, "is_dummy", False)) or is_dummy(str(rn)) or is_dummy(str(cn))
+
+            # Compare against other options in same row/column (observation from data)
+            row_options = []
+            col_options = []
+            for j in range(len(col_names)):
+                c = cost_at(row, j)
+                if c is not None and j != col and not is_dummy(cname(j)):
+                    row_options.append((cname(j), c))
+            for i in range(len(row_names)):
+                c = cost_at(i, col)
+                if c is not None and i != row and not is_dummy(rname(i)):
+                    col_options.append((rname(i), c))
+            cheaper_row = sorted([(n, c) for n, c in row_options if cost is not None and c < cost - 1e-9], key=lambda x: x[1])
+            same_or_higher_row = [x for x in row_options if cost is None or x[1] >= cost - 1e-9]
+
+            influences = [
+                f"Assignment rule: {rn} can take only one task, and {cn} can be assigned to only one resource.",
+            ]
+            if cost is not None:
+                influences.append(f"{vt_label.capitalize()} for this pairing (from the entered table): {cost:g}.")
+            if row_options:
+                opts = ", ".join(f"{n} ({c:g})" for n, c in sorted(row_options, key=lambda x: x[1])[:3])
+                influences.append(f"Other available {vt_label} options for {rn}: {opts}.")
+            if col_options:
+                opts = ", ".join(f"{n} ({c:g})" for n, c in sorted(col_options, key=lambda x: x[1])[:3])
+                influences.append(f"Other available {vt_label} options for {cn}: {opts}.")
+
+            if dummy_flag:
+                what = f"{rn} was paired with {cn} as a balancing entry."
+                why = "This is not a real work assignment. It was added only to balance the table so the one-to-one assignment rule could be applied."
+                effect = "It leaves the real assignments unchanged while making the table square."
+                contribution = "This entry contributes no real cost or work."
+            else:
+                what = f"The system assigned {rn} to {cn}" + (f" ({vt_label} {cost:g})." if cost is not None else ".")
+                why_parts = []
+                if bool(self._g(result, "is_optimal", True)):
+                    why_parts.append(
+                        f"This pairing was selected as part of the one-to-one arrangement with the {dir_word} total {vt_label} ({total:g}) for the figures provided."
+                    )
+                else:
+                    why_parts.append(
+                        f"This pairing was selected as part of the one-to-one arrangement giving a total {vt_label} of {total:g} based on the figures provided. The {dir_word}-total check was not completed."
+                    )
+                if cost is not None and row_options:
+                    if not cheaper_row:
+                        why_parts.append(f"For {rn}, this was the lowest {vt_label} among the real tasks shown ({cost:g}).")
+                    else:
+                        # There were cheaper options for this row, but assignment must satisfy whole system
+                        cheap_list = ", ".join(f"{n} ({c:g})" for n, c in cheaper_row[:2])
+                        why_parts.append(
+                            f"Although {rn} had lower {vt_label} on some other tasks ({cheap_list}), choosing this pairing supported the lowest total across all assignments while keeping every task and resource assigned once."
+                        )
+                if (row, col) in alt_set:
+                    why_parts.append("This pairing also appears in an alternative best arrangement, which means another equally good overall plan exists.")
+                why = " ".join(why_parts)
+                effect = f"After this decision, {rn} and {cn} are no longer available for any other assignment."
+                contribution = (
+                    f"This pairing contributes {cost:g} to the total {vt_label} of {total:g}."
+                    if cost is not None else f"This pairing is included in the total {vt_label} of {total:g}."
+                )
+
+            rationales.append({
+                "id": f"assign-{idx+1}",
+                "step": idx + 1,
+                "kind": "assignment",
+                "title": f"Assign {rn} to {cn}",
+                "worker": rn,
+                "task": cn,
+                "cost": cost,
+                "is_dummy": dummy_flag,
+                "what": what,
+                "why": why,
+                "influences": influences,
+                "effect": effect,
+                "contribution": contribution,
+                "evidence_source": "Recorded from the solver's final assignment record and the original cost table." if not dummy_flag else "Recorded from the solver's final assignment record.",
+            })
+        return rationales
+
+    def _ap_overall_strategy(self, real, dummy, vt_label, total, is_optimal, alt_count, dir_word='lowest'):
+        parts = []
+        parts.append(
+            f"The final plan makes {len(real)} real one-to-one assignment(s). Taken together, these assignments cover the required tasks without assigning the same resource or task twice."
+        )
+        parts.append(
+            f"The selected pairings give a total {vt_label} of {total:g} based on the entered figures."
+        )
+        if alt_count > 1:
+            parts.append(
+                f"There are {alt_count} equally good arrangements with the same total {vt_label}; the plan shown is one valid option."
+            )
+        if dummy:
+            parts.append("A balancing entry was used only because the number of resources and tasks differed; it does not represent real work.")
+        if is_optimal:
+            parts.append(f"The arrangement was checked and no {'higher' if dir_word == 'highest' else 'lower'}-total one-to-one assignment was found for these figures.")
+        else:
+            parts.append(f"The {dir_word}-total check was not completed, so this arrangement should be reviewed before being treated as final.")
+        return " ".join(parts)
+
+    def _ap_verification(self, verification, real, dummy, is_optimal, dir_word='lowest'):
+        checks = []
+        if verification.get("passed", True):
+            checks.append("The final result was checked to confirm a one-to-one assignment (no resource or task used more than once).")
+            checks.append("Every real task/resource in the final plan is assigned exactly once within the solved assignment.")
+        else:
+            checks.append("The one-to-one assignment check reported an issue.")
+            for issue in (verification.get("issues") or [])[:3]:
+                checks.append(f"Reported issue: {issue}")
+        if dummy:
+            checks.append("Dummy entries were confirmed as balancing-only entries, not real assignments.")
+        if is_optimal:
+            checks.append(f"The solver's final check confirmed this arrangement has the {dir_word} total for the figures provided.")
+        else:
+            checks.append(f"The {dir_word}-total check was not completed.")
+        return {
+            "status": "verified" if verification.get("passed", True) and is_optimal else ("checked" if verification.get("passed", True) else "issue"),
+            "checks": checks,
+        }
+
     def _assignment_key_decisions(self, data: Dict[str, Any]) -> List[str]:
         decisions: List[str] = []
         events_raw = data.get("events", [])

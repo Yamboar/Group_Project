@@ -4,6 +4,7 @@ from engine.transportation.least_cost import solve_least_cost
 from engine.transportation.vogel import solve_vogel
 from engine.transportation.stepping_stone import solve_stepping_stone
 from tests.conftest import make_balanced
+from xai.humanize import NameMapper, humanize_text
 
 
 def test_stepping_stone_improves_northwest():
@@ -147,3 +148,49 @@ def test_stepping_stone_deterministic():
     r2 = solve_stepping_stone(problem, init2)
     assert r1.allocation == r2.allocation
     assert r1.total_cost == r2.total_cost
+
+
+def test_stepping_stone_explanations_use_plain_transfer_wording():
+    """Steps explanations must describe transfers, not formulas or index jargon."""
+    cost = [[3, 1, 7], [4, 2, 4], [3, 3, 8]]
+    problem = make_balanced(cost, [3, 3, 4], [4, 3, 3])
+    initial = solve_north_west_corner(problem)
+    optimized = solve_stepping_stone(problem, initial)
+
+    mapper = NameMapper(
+        "transportation",
+        ["Warehouse A", "Warehouse B", "Warehouse C"],
+        ["Market X", "Market Y", "Market Z"],
+    )
+    forbidden = [
+        "reduced cost",
+        "c_{ij}",
+        "improvement index",
+        "improvement possible",
+        "negative",
+        "loop:",
+        "θ",
+    ]
+
+    texts = [optimized.explanation]
+    for iteration in optimized.iterations:
+        texts.append(iteration.explanation)
+        texts.append(iteration.best_candidate.explanation)
+        texts.extend(candidate["explanation"] for candidate in iteration.all_candidates_summary)
+
+    assert texts
+    for text in texts:
+        humanized = humanize_text(text, mapper).lower()
+        for term in forbidden:
+            assert term not in humanized, f"Forbidden phrase {term!r} in: {humanized}"
+
+    first = optimized.iterations[0]
+    best_text = humanize_text(first.explanation, mapper)
+    assert "Testing Warehouse B to Market Z" in best_text
+    assert "Transfer 2 units from" in best_text
+    assert "saving of 6" in best_text
+
+    candidate_text = humanize_text(first.all_candidates_summary[0]["explanation"], mapper)
+    assert "Testing Warehouse B to Market Z" in candidate_text
+    assert "transfer 2 units from" in candidate_text.lower()
+    assert "Total cost would fall from 44 to 38" in candidate_text
